@@ -1,0 +1,7 @@
+MarioLuigiPaperJam-Setup.exe
+MarioLuigiPaperJam-Setup.ini
+files/3dsrecomp.exe
+kit/setup/game.bin
+kit/setup/setup.res
+dist/
+files/SDL3.dll
