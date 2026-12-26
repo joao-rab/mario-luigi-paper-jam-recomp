@@ -212,7 +212,8 @@ static DWORD WINAPI worker(LPVOID arg) {
 	/* 1 */
 	step(0);
 	if (!read_rom(a_rom, &id, &decrypted)) { post(L"ERROR: %ls is not a 3DS game (no NCSD / NCCH header)\n", a_rom); goto end; }
-	if (!decrypted) { post(L"ERROR: this copy is encrypted. The setup needs a decrypted one (GodMode9's \"Decrypt\", or a tool such as 3dstool / Batch CIA 3DS Decryptor).\n"); goto end; }
+	/* (a decrypted game can carry a header that says encrypted: --prepare looks at the contents and decides) */
+	if (!decrypted) post(L"  the header says encrypted: the program will check whether the contents are already decrypted\n");
 	post(L"  title %016llX\n", id);
 	if (id != TITLE_ID) post(L"  (not the USA copy this kit was made for: the 60 FPS and D-pad codes are not installed)\n");
 	if (*a_cc && !exists(a_cc)) { post(L"ERROR: compiler not found: %ls\n", a_cc); goto end; }

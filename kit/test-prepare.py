@@ -1,5 +1,6 @@
 """Exercise the portable setup without starting the game or using any game data."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,18 @@ with tempfile.TemporaryDirectory(prefix="paper jam ") as temporary:
     result = prepare(f"--game={other}")
     assert result.returncode == 0 and "not the USA copy" in result.stdout
     assert not (data / "cheats/0004000000132600.txt").exists()
+
+    # a decrypted game under a header that says encrypted: taken, corrected in the kept copy only
+    labelled = root / "labelled.cxi"
+    fixture(labelled, 0x0004000000132600, False)
+    rom = bytearray(labelled.read_bytes())
+    rom[0x7E0:0x800] = hashlib.sha256(rom[0x800:0x804]).digest()
+    labelled.write_bytes(rom)
+    for _ in range(2):
+        assert prepare(f"--game={labelled}").returncode == 0
+        kept = (data / "game/game.3ds").read_bytes()
+        assert kept[0x18B] == 0 and kept[0x18F] == 4
+        assert labelled.read_bytes() == rom
 
     stale = data / "cache/prepare/interrupted"
     stale.parent.mkdir(parents=True)

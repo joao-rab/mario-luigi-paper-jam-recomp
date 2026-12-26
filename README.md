@@ -18,7 +18,7 @@ Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your 
 | C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**You do not need to install a compiler.** Other regions may run, but the 60 FPS and D-pad codes are made for the USA copy only: on any other copy they are not installed.
+**You do not need to install a compiler.** A decrypted dump whose header still says encrypted (some tools leave it so) is accepted: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused. Other regions may run, but the 60 FPS and D-pad codes are made for the USA copy only: on any other copy they are not installed.
 
 ## Installing
 
