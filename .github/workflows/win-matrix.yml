@@ -1,0 +1,55 @@
+name: Windows toolchain check
+on:
+  push:
+    branches: [win-crash]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ['1.100.1', '1.97.0']
+        lto: ['fat', 'off']
+    env:
+      TARGET: x86_64-pc-windows-gnu
+      RUSTFLAGS: '-C link-self-contained=no'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: 'true'
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.lto == 'fat' && '1' || '16' }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64
+          rustup toolchain install ${{ matrix.rust }} --profile minimal --target "$TARGET"
+          git clone https://github.com/fearkov/zakuro.git "$RUNNER_TEMP/zakuro"
+          cd "$RUNNER_TEMP/zakuro"
+          git checkout 14e5786904727f8438600741e6b74b65be5e9f42
+          git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
+          git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
+          cargo +${{ matrix.rust }} build --locked --release --target "$TARGET" -p zakuro-game
+          mkdir "$RUNNER_TEMP/out"
+          cp "target/$TARGET/release/MarioLuigiPaperJam.exe" "$GITHUB_WORKSPACE/recomplauncher.json" "$RUNNER_TEMP/out/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe-${{ matrix.rust }}-${{ matrix.lto }}
+          path: ${{ runner.temp }}/out/*
+  test:
+    needs: build
+    if: always()
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ['1.100.1', '1.97.0']
+        lto: ['fat', 'off']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe-${{ matrix.rust }}-${{ matrix.lto }}
+          path: game
+      - run: python kit/test-prepare.py game/MarioLuigiPaperJam.exe
