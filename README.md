@@ -1,47 +1,61 @@
 # Mario & Luigi: Paper Jam · Native PC Kit
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > **AI disclosure** — This kit was developed with the help of artificial intelligence (AI).
 
-Build a native Windows version of *Mario & Luigi: Paper Jam* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`0004000000132700`)** and runs it at 60 frames a second. The kit contains no game code or data.
+Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`0004000000132700`)** and runs it at 60 frames a second. The kit contains no game code or data.
 
-[Requirements](#requirements) · [Installing](#installing) · [Install folder](#the-install-folder) · [60 FPS and D-pad](#60-fps-and-d-pad) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
+[Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [60 FPS and D-pad](#60-fps-and-d-pad) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
 
 ## Requirements
 
 | Item | What you need |
 | --- | --- |
-| System | Windows 10 or 11 x64 |
+| System | Windows 10 or 11 x64, or [Linux x86-64](#linux-x86-64) |
 | GPU | A Vulkan-capable GPU with current drivers. Custom textures need the 3D drawn on the GPU. |
 | Game | Your own **decrypted** copy (`.cci`, `.3ds` or `.cxi`). The setup checks the copy and refuses encrypted ones. |
-| C compiler | Optional on Windows. With the field empty the setup uses Zig: one Zakuro already downloaded, or it offers to download Zig (about 100 MB). Pick `clang.exe`, `gcc.exe` or `zig.exe` to use your own. |
+| C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**On Windows you do not need to install a compiler.** With the compiler field empty, the setup downloads Zig 0.17.0 into the install folder's `_build`, first from Zig's community mirrors and then from ziglang.org. It checks the download against its SHA-256, uses it only for this install and deletes it at the end.
-
-Other regions may run, but the 60 FPS and D-pad codes are made for the USA copy only: on any other copy they are not installed.
+**You do not need to install a compiler.** Other regions may run, but the 60 FPS and D-pad codes are made for the USA copy only: on any other copy they are not installed.
 
 ## Installing
 
-1. Download the release ZIP from this project's **Releases** page and extract all of it. Keep `MarioLuigiPaperJam-Setup.exe` beside the `files` folder.
-2. Open **`MarioLuigiPaperJam-Setup.exe`**. Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
+1. Download `MarioLuigiPaperJam-vX.Y-windows-x64.zip` from this project's **Releases** page and extract all of it.
+2. Open **`MarioLuigiPaperJam-Setup.exe`** (opening `MarioLuigiPaperJam.exe` before installing brings the setup up too). Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
 3. Fill in the three fields. Use **Browse** to change a path.
 4. Click **Install**. The progress bar and the **Build log** show each step. Recompiling takes about ten minutes. When it finishes, click **Play**, or run `MarioLuigiPaperJam.exe` from the install folder.
 
 | Setup field | What to select |
 | --- | --- |
 | **Game** | Your decrypted `.cci` / `.3ds` |
-| **C compiler** | Leave it empty to use Zig, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
+| **C compiler** | Leave it empty, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
 | **Install folder** | A separate, writable folder for the finished game |
 
-The setup checks the game and the compiler, copies the program and the game, recompiles the game, installs the recompiled code and cleans up.
-
-**Keep build files (about 1 GB)** keeps `_build` after the install. Leave it off unless you are debugging the recompiler.
-
-**Nothing is written outside the install folder.** The setup runs 3dsrecomp with AppData and Zig's cache pointed inside `_build`, and the game keeps its settings and caches in `data\`. Nothing goes to AppData or the registry.
+The setup copies the program into the install folder and runs `MarioLuigiPaperJam.exe --prepare`, which keeps your copy as `game\game.3ds`, recompiles it and installs the library. **Nothing is written outside the install folder**: the build's caches stay in the folder's scratch space and are deleted afterwards, and the game keeps its settings in `data\`.
 
 ### Updating and recompiling
 
 Run the setup again over the same folder to update or recompile. Saves, settings, textures, cheats and save states stay. While you play, Zakuro writes hints about code the first build missed (`recompiled\*.hints`). The next build uses them, so it covers more of the game.
+
+## RecompLauncher
+
+The release is ready for [RecompLauncher](https://recomplauncher.com): add the extracted Windows ZIP or Linux folder and use **Easy Setup**, which asks for your decrypted USA copy and prepares the game in the launcher's data folder. `recomplauncher.json` describes it, with the frame rate, VSync, layout, fullscreen, resolution and volume settings. Under the launcher the in-game recompile is off: rebuild from the launcher.
+
+Without a launcher or a window: `MarioLuigiPaperJam --prepare --game=PATH` (on Windows, the output shows when piped or redirected).
+
+## Linux x86-64
+
+Download `MarioLuigiPaperJam-vX.Y-linux-x64.AppImage` (or the `.tar.gz`, which holds the same files) from the **Releases** page. Prepare the game once, then play:
+
+```bash
+chmod +x ./MarioLuigiPaperJam-vX.Y-linux-x64.AppImage
+./MarioLuigiPaperJam-vX.Y-linux-x64.AppImage --prepare --game=/path/to/your/copy.3ds
+./MarioLuigiPaperJam-vX.Y-linux-x64.AppImage
+```
+
+The game's data (copy, library, saves, settings, logs) goes to `${XDG_DATA_HOME:-~/.local/share}/mario-luigi-paper-jam-recomp`; set `RECOMPLAUNCHER_DATA` to use another folder. Run `--prepare` again after updating. You need the ALSA library for sound (`libasound2` / `alsa-lib`) and a Vulkan driver. If FUSE is unavailable, add `--appimage-extract-and-run` after the file name. The Linux build still needs testing on real systems: reports are welcome.
 
 ## The install folder
 
@@ -166,36 +180,32 @@ Environment variables for troubleshooting:
 ## Building from source
 
 ```text
-kit\zakuro-local.patch   every change to Zakuro 0.2.33
-kit\setup\               the setup's source
-.github\workflows\       builds the release ZIP on GitHub
-files\                   the licenses of SDL and Zakuro
+kit\zakuro-local.patch      every change to Zakuro 0.2.33 for the game
+kit\recomplauncher.patch    on top of it: --prepare and the RecompLauncher support
+kit\setup\                  the Windows setup's source
+kit\linux\                  the AppImage and tarball packaging
+kit\test-prepare.py         checks --prepare with a made-up game file
+recomplauncher.json         the launcher's manifest
+.github\workflows\          builds the Windows ZIP, the AppImage and the tarball on GitHub
+files\                      the licenses of SDL and Zakuro
 ```
-
-The release ZIP also carries `files\3dsrecomp.exe` (the recompiler, at the commit Zakuro pins, 730fbac3) and `files\SDL3.dll` (SDL 3.4.16 for Windows x64). Neither is kept in the repository: the workflow builds the first and downloads the second.
-
-**1. Zakuro with the patch**
 
 ```bash
 git clone https://github.com/fearkov/zakuro.git
 cd zakuro
 git checkout 14e5786904727f8438600741e6b74b65be5e9f42   # 0.2.33
 git apply --whitespace=nowarn ../kit/zakuro-local.patch
-```
-
-**2. The game program.** With the Rust x86_64-pc-windows-gnu or MSVC toolchain:
-
-```bash
+git apply --whitespace=nowarn ../kit/recomplauncher.patch
 cargo build --release -p zakuro-game
 ```
 
-The result is `MarioLuigiPaperJam.exe`; the game's title id and name are its defaults.
-
-**3. The setup.** It needs mingw-w64 or LLVM-MinGW and carries the game program inside it:
+The program is `MarioLuigiPaperJam`; the recompiler (3dsrecomp, at the commit Zakuro pins) is built into it. Linux needs `libasound2-dev`, `libudev-dev` and `pkg-config`. The Windows setup needs mingw-w64 or LLVM-MinGW:
 
 ```bash
-GAME_EXE=<path to the built MarioLuigiPaperJam.exe> sh kit/setup/build_setup.sh
+sh kit/setup/build_setup.sh
 ```
+
+The release ZIP carries the setup, the program and `SDL3.dll` (SDL 3.4.16).
 
 ## Credits
 
