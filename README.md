@@ -1,12 +1,12 @@
-# Mario & Luigi: Paper Jam · Native PC Kit
+# Mario & Luigi: Paper Jam Recomp
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 > **AI disclosure** — This kit was developed with the help of artificial intelligence (AI).
 
-Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`0004000000132700`)** and runs it at 60 frames a second. The kit contains no game code or data.
+Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`0004000000132700`)**. The kit contains no game code or data.
 
-[Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [60 FPS and D-pad](#60-fps-and-d-pad) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
+[Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
 
 ## Requirements
 
@@ -74,15 +74,6 @@ MarioLuigiPaperJam\
 └─ data\                   settings and shader caches
 ```
 
-## 60 FPS and D-pad
-
-The setup writes two cheats to `cheats\0004000000132700.txt`, both on. Turn them off in **Esc → Cheats**.
-
-| Cheat | Does |
-| --- | --- |
-| **60 FPS v0.3 USA** | 60 frames a second at the game's normal speed, in menus, on the field and in battle |
-| **dpad analog** | The D-pad walks like the circle pad |
-
 ## Frame rate and CPU clock
 
 **Settings → Display → Frame rate** offers 30, 60, 90 and 120. Keep the 60 FPS cheat on. **30** is the original game, for getting past a bug: it holds the cheat back while it's picked, so there's no need to turn it off, and 60 brings it back. **Experimental:** above 60 most of the game's time steps are scaled to the new rate, but not all, so some things still run faster than they should, or may get stuck. The changed functions run in Zakuro's interpreter, which costs speed. 60 is the normal speed. Above 60 the kit also keeps the title screen answering **A** and the touch screen, and keeps the Bros. Attack ball visible. Known: in the giant battles the menu cursor, the dancing Toads and the Toad meter's blink still go faster above 60. A built-in enhancement, "Boss camera fix", keeps a boss battle's camera from running twice as fast at 60 and above. Another, "Giant battle 60 FPS", runs the papercraft battles at 60; their intro cutscenes stay at 30.
@@ -129,13 +120,9 @@ A key or combination that another shortcut had moves to the new one; L2 + R2 and
 
 Open **Settings → Controls**. Click a binding, then press and release a key or button; Esc cancels. The **Held now** line at the top shows the 3DS buttons you are pressing. Controller buttons that Windows has no name for are saved by number.
 
-**Switch Pro controllers** (057e:2009) are read through SDL3, both in the game and in the menu. Plus is Start and minus is Select. L/R and ZL/ZR map to the matching 3DS buttons. The left stick moves the Circle Pad and the right stick moves the C Stick. L3/R3 can be assigned to any action. Other controllers use Windows.Gaming.Input through gilrs. The log shows `SDL3 Switch Pro connected` when the dedicated reader opens the controller.
-
 ## Fast forward
 
 Press **Tab**, or the controller shortcut (R3 by default), to switch between normal speed and fast forward. Set the limit in **Settings → System → Fast forward limit**: at least 100%, 200% (twice normal speed) by default. The overlay shows the limit; the speed you actually reach depends on your PC.
-
-**The sound speeds up with the game and keeps its pitch** (2x at 200%, up to 8x). If your PC can't reach the limit, the sound follows the real speed instead of cutting out, and when you turn fast forward off it eases back to normal speed. Each session starts at normal speed and remembers the limit.
 
 ## Textures
 
