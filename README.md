@@ -7,7 +7,7 @@
 
 Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`0004000000132700`)**. The kit contains no game code or data.
 
-[Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
+[Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Frame rate](#frame-rate-and-cpu-clock) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
 
 ## Requirements
 
@@ -19,7 +19,7 @@ Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your 
 | C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**You do not need to install a compiler.** A decrypted dump whose header still says encrypted (some tools leave it so) is accepted: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused. Other regions may run, but the 60 FPS and D-pad codes are made for the USA copy only: on any other copy they are not installed.
+**You do not need to install a compiler.** A decrypted dump whose header still says encrypted (some tools leave it so) is accepted: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused. Other regions may run, but frame rate selection requires the USA edition.
 
 ## Installing
 
@@ -68,7 +68,7 @@ MarioLuigiPaperJam\
 ├─ recompiled\             0004000000132700.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
 ├─ states\                 save states (slots 1 to 9)
-├─ cheats\                 60 FPS, D-pad and your own cheats (0004000000132700.txt, Citra format)
+├─ cheats\                 Optional player cheats (0004000000132700.txt, Citra format)
 ├─ textures\               custom texture packs (Citra / Azahar format)
 ├─ texture-dump\           textures dumped while you play
 ├─ logs\                   zakuro.log and zakuro.previous.log
@@ -77,7 +77,7 @@ MarioLuigiPaperJam\
 
 ## Frame rate and CPU clock
 
-**Settings → Display → Frame rate** offers 30, 60, 90 and 120. Keep the 60 FPS cheat on. **30** is the original game, for getting past a bug: it holds the cheat back while it's picked, so there's no need to turn it off, and 60 brings it back. **Experimental:** above 60 most of the game's time steps are scaled to the new rate, but not all, so some things still run faster than they should, or may get stuck. The changed functions run in Zakuro's interpreter, which costs speed. 60 is the normal speed. Above 60 the kit also keeps the title screen answering **A** and the touch screen, and keeps the Bros. Attack ball visible. Known: in the giant battles the menu cursor, the dancing Toads and the Toad meter's blink still go faster above 60. A built-in enhancement, "Boss camera fix", keeps a boss battle's camera from running twice as fast at 60 and above. Another, "Giant battle 60 FPS", runs the papercraft battles at 60; their intro cutscenes stay at 30.
+**Settings → Display → Frame rate** controls the built-in frame rate on the USA edition. Choose 30 for the original timing or 60 for normal play. No cheat file is required. The experimental 90 and 120 FPS modes may speed up some animations, particularly in papercraft battles. Switch to 30 if a sequence gets stuck.
 
 **Settings → Display → VSync** has three choices: Off, **Classic** (plain FIFO: pictures wait in a queue) and **No queue** (the newest picture at each refresh of the monitor; where the graphics card can't, it is like Classic). It changes at once. Fast forward never waits for the monitor. It is off by default. The FPS counter shows the new pictures the game draws.
 
@@ -138,7 +138,7 @@ To start a pack of your own, turn on **Dump textures** in the same tab. Textures
 
 ## Cheats
 
-Cheats use the **Citra format** and live in `cheats\0004000000132700.txt`. Open **Esc → Cheats** to turn entries on or off. Add your own entries to the file: a `[Name]` line, an optional `*citra_enabled` line to start it on, then the code lines. The setup only writes the file when it is missing. The game writes it back when it closes, so edit it with the game closed.
+Cheats use the **Citra format** and live in `cheats\0004000000132700.txt`. Open **Esc → Cheats** to manage your own codes. Add your own entries to the file: a `[Name]` line, an optional `*citra_enabled` line to start it on, then the code lines. Setup leaves this file alone. The game writes it back when it closes, so edit it with the game closed.
 
 ## Saves and save states
 
@@ -210,12 +210,3 @@ The release ZIP carries the setup, the program and `SDL3.dll` (SDL 3.4.16).
 The kit's setup and the changes to Zakuro in `kit/zakuro-local.patch` are licensed under the [GNU General Public License v3.0 or later](LICENSE). Zakuro and 3dsrecomp are MIT-licensed; their notices stay with their code. See `files\SDL3-LICENSE.txt` for SDL's license (zlib).
 
 *Mario & Luigi: Paper Jam* belongs to Nintendo. Use your own legally obtained copy of the game. Keep the game files, saves and the generated install folder private.
-
-## GPU depth sharing and frame pacing
-
-The source kit now shares overlapping depth buffer rows on the GPU when compatible.
-Set `ZAKURO_DEPTH_SHARE=0` to compare with the previous path.
-During gameplay with VSync on and a frame rate above the monitor refresh rate,
-the experimental scheduler targets one presentation per refresh. Fast forward
-keeps its own timing. In the log, `pacing-grid` marks activation and `pacing-vk`
-reports Vulkan call intervals over 300 presentations, not physical scanout.

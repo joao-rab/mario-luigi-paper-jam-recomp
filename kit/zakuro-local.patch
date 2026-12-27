@@ -65,7 +65,7 @@ index 0000000..553d2ab
 +zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
 new file mode 100644
-index 0000000..29cf028
+index 0000000..7b21985
 --- /dev/null
 +++ b/crates/game/src/main.rs
 @@ -0,0 +1,111 @@
@@ -76,7 +76,7 @@ index 0000000..29cf028
 +//!   recompiled\   <title id>.dll and the hints Zakuro writes beside it
 +//!   saves\        the game's save data
 +//!   textures\     a Citra / Azahar texture pack (what the pack puts in load/textures/<title id>/)
-+//!   cheats\       <title id>.txt, Citra's format (the 60 FPS and D-pad codes come in it)
++//!   cheats\       <title id>.txt, optional player cheats in Citra format
 +//!   states\       save states
 +//!   logs\         zakuro.log, zakuro.previous.log
 +//!   data\         settings and caches (shader pipelines)
@@ -200,7 +200,7 @@ index 2dba0a4..71a4d1e 100644
      let mut load_at: Option<(u64, String)> = std::env::var("ZAKURO_LOAD_AT").ok().and_then(|spec| {
          let (at, file) = spec.split_once(':')?;
 diff --git a/crates/zakuro-core/src/cheats.rs b/crates/zakuro-core/src/cheats.rs
-index 1916d1a..01b9ff3 100644
+index 1916d1a..a7b7de1 100644
 --- a/crates/zakuro-core/src/cheats.rs
 +++ b/crates/zakuro-core/src/cheats.rs
 @@ -19,7 +19,7 @@ pub struct Cheat {
@@ -212,13 +212,20 @@ index 1916d1a..01b9ff3 100644
      code: Vec<Option<Line>>,
      /// one of zakuro's enhancements, not the player's, stays out of the cheat file
      pub builtin: bool,
-@@ -215,7 +215,8 @@ pub fn run(system: &mut System) {
+@@ -207,6 +207,7 @@ pub fn run(system: &mut System) {
+     }
+     let mut ranges = CodeRanges::of(system);
+     let pad = system.services.hid.previous.bits();
++    let paper_jam = system.title.as_ref().is_some_and(|title| crate::paperjam::supports(title.program_id()));
+     for index in 0..system.cheats.len() {
+         let cheat = &mut system.cheats[index];
+         if !cheat.enabled && !cheat.overwrote.is_empty() {
+@@ -215,7 +216,7 @@ pub fn run(system: &mut System) {
              restore(system, &mut ranges, overwrote);
          }
          let cheat = &mut system.cheats[index];
 -        if cheat.enabled {
-+        // local: Paper Jam at 30
-+        if cheat.enabled && !crate::paperjam::holds_back(cheat) {
++        if cheat.enabled && !(paper_jam && crate::paperjam::legacy_fps(cheat)) {
              let code = std::mem::take(&mut cheat.code);
              ranges.overwrote = cheat.builtin.then(|| std::mem::take(&mut cheat.overwrote));
              execute(system, &code, pad, &mut ranges);
@@ -473,13 +480,13 @@ index a5c9eaf..f418ecb 100644
  
 diff --git a/crates/zakuro-core/src/paperjam.rs b/crates/zakuro-core/src/paperjam.rs
 new file mode 100644
-index 0000000..9aa6301
+index 0000000..32d36e8
 --- /dev/null
 +++ b/crates/zakuro-core/src/paperjam.rs
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,432 @@
 +//! local: Mario & Luigi: Paper Jam's frame rate setting, first version.
 +//!
-+//! The 60 FPS cheat (the game's frame mode forced to 0) is what makes the game run at 60. The game keeps time in 60ths:
++//! The built-in 60 FPS patch (the game's frame mode forced to 0) is what makes the game run at 60. The game keeps time in 60ths:
 +//! it asks for the mode (the getter at 0x61C4B4) and picks a step of 2 at 30 FPS or 1 at 60. Above 60 the screens
 +//! refresh more often and a built-in cheat makes each of the SITES that provide the 1 provide 60 / hz instead: the
 +//! instruction becomes a call to a stub, in the unused end of .text, loading that. The patched functions no longer
@@ -498,9 +505,19 @@ index 0000000..9aa6301
 +/// The rates the setting offers, 60 being the patched game's own and 30 the unpatched one's
 +pub const RATES: [u32; 4] = [30, 60, 90, 120];
 +
-+/// 30 puts the game back in its own frame mode, to get past whatever the patches break: the 60 FPS cheat's hook now
-+/// sets the mode to 30 and the three words it changes are the game's. The player's cheat w/ that hook stays on but
-+/// isn't run meanwhile (two writers would rewrite the code every frame)
++/// Keep the old save-state key. One built-in owns the shared addresses at all rates.
++const BASE_60: [&str; 9] = [
++    "00691F00 E5D4103D",
++    "00691F04 E3510001",
++    "00691F08 03A01000",
++    "00691F0C 05C4103D",
++    "00691F10 EAEC97AC",
++    "001B7DC4 EA13684D",
++    "003C257C EEF00A40",
++    "003C2588 E320F000",
++    "003C2594 E320F000",
++];
++
 +const ORIGINAL_NAME: &str = "Original 30 FPS (Zakuro)";
 +const ORIGINAL: [(u32, u32); 9] = [
 +    (0x001B_7DC4, 0xEA13_684D),
@@ -515,16 +532,22 @@ index 0000000..9aa6301
 +    (0x003C_2594, 0xEE20_0A08),
 +];
 +
-+fn original_lines() -> Vec<String> {
++fn mode_lines(hz: u32) -> Vec<String> {
 +    let mut lines = vec![format!("5{:07X} {:08X}", GUARD.0, GUARD.1)];
-+    lines.extend(ORIGINAL.iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
++    if hz == 30 {
++        lines.extend(ORIGINAL.iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
++    } else {
++        lines.extend(BASE_60.iter().map(|line| (*line).to_owned()));
++    }
 +    lines.push("D2000000 00000000".to_owned());
 +    lines
 +}
 +
-+/// a player's cheat that mustn't run now: the 60 FPS one while 30 is picked
-+pub(crate) fn holds_back(cheat: &Cheat) -> bool {
-+    !cheat.builtin && CURRENT.load(Ordering::Relaxed) == 30 && cheat.lines.iter().any(|line| line.trim().to_ascii_uppercase().starts_with("001B7DC4 "))
++// Keep legacy file entries intact for older executables. Match the entire code,
++// never a name or a single address, so unrelated player cheats remain editable.
++pub fn legacy_fps(cheat: &Cheat) -> bool {
++    !cheat.builtin && cheat.lines.len() == BASE_60.len()
++        && cheat.lines.iter().zip(BASE_60).all(|(line, expected)| line.eq_ignore_ascii_case(expected))
 +}
 +
 +pub const NAME: &str = "Frame rate (Zakuro)";
@@ -564,7 +587,7 @@ index 0000000..9aa6301
 +/// past the update's mode check, w/ the step in s0 and the object in r4
 +const BALL_REST: u32 = 0x002B_FA14;
 +
-+/// The stubs go here: past the code, under the user's D-pad cheat at 0x691F00
++/// The stubs go here: past the code, below the frame mode hook at 0x691F00
 +const CAVE: u32 = 0x0069_1400;
 +const CAVE_END: u32 = GIANT_STUBS;
 +
@@ -693,7 +716,7 @@ index 0000000..9aa6301
 +/// vldr s0, [pc]; bx lr; then the literal: the step, and the seconds a pass is worth
 +const GIANT_STEP: (u32, u32) = (0x0082_19C0, 0x4000_0000);
 +const GIANT_DELTA: (u32, u32) = (0x0082_19CC, 0x3D08_8889);
-+/// the 60 FPS cheat's hook: w/o it the rest of the game is at 30, and so stays the battle
++/// The frame mode hook must be present before changing the giant battle module.
 +const SIXTY: (u32, u32) = (0x001B_7DC4, 0xEA13_684D);
 +
 +/// r1 = 0 (Z set) in an event, [[r0, #0x2f4], #0x10] otherwise
@@ -776,22 +799,32 @@ index 0000000..9aa6301
 +        let program_id = self.title.as_ref().map(|title| title.program_id());
 +        let supported = program_id.is_some_and(supports);
 +        let hz = if supported && RATES.contains(&hz) { hz } else { 60 };
-+        if supported && !self.cheats.iter().any(|cheat| cheat.name == CAMERA_NAME) {
++        if supported && !self.cheats.iter().any(|cheat| cheat.builtin && cheat.name == CAMERA_NAME) {
 +            let mut fix = Cheat::new(CAMERA_NAME, camera_lines(), Vec::new());
 +            fix.builtin = true;
 +            fix.enabled = true;
 +            self.cheats.push(fix);
 +        }
-+        let index = self.cheats.iter().position(|cheat| cheat.name == NAME);
-+        let has_giant = self.cheats.iter().any(|cheat| cheat.name == GIANT_NAME);
-+        if CURRENT.swap(hz, Ordering::Relaxed) == hz && (index.is_some() && has_giant || !supported) {
++        let index = self.cheats.iter().position(|cheat| cheat.builtin && cheat.name == NAME);
++        let mode = self.cheats.iter().position(|cheat| cheat.builtin && cheat.name == ORIGINAL_NAME);
++        let has_giant = self.cheats.iter().any(|cheat| cheat.builtin && cheat.name == GIANT_NAME);
++        if CURRENT.swap(hz, Ordering::Relaxed) == hz && (index.is_some() && mode.is_some() && has_giant || !supported) {
 +            crate::set_refresh_hz(hz);
 +            return;
 +        }
 +        crate::set_refresh_hz(hz);
 +        log::info!("frame rate {hz}");
 +        if supported {
-+            match self.cheats.iter().position(|cheat| cheat.name == GIANT_NAME) {
++            let mut base = Cheat::new(ORIGINAL_NAME, mode_lines(hz), Vec::new());
++            base.builtin = true;
++            base.enabled = true;
++            if let Some(i) = mode {
++                base.overwrote = std::mem::take(&mut self.cheats[i].overwrote);
++                self.cheats[i] = base;
++            } else {
++                self.cheats.push(base);
++            }
++            match self.cheats.iter().position(|cheat| cheat.builtin && cheat.name == GIANT_NAME) {
 +                // the same words in the same places, so what it overwrote and whether it's on stay
 +                Some(index) => {
 +                    let old = &self.cheats[index];
@@ -805,19 +838,6 @@ index 0000000..9aa6301
 +                    let mut cheat = Cheat::new(GIANT_NAME, giant_lines(hz), Vec::new());
 +                    cheat.builtin = true;
 +                    cheat.enabled = true;
-+                    self.cheats.push(cheat);
-+                }
-+            }
-+        }
-+        if supported {
-+            match self.cheats.iter().position(|cheat| cheat.name == ORIGINAL_NAME) {
-+                // off, it puts back what it overwrote
-+                Some(index) => self.cheats[index].enabled = hz == 30,
-+                // there at every rate, for a state saved at 30
-+                None => {
-+                    let mut cheat = Cheat::new(ORIGINAL_NAME, original_lines(), Vec::new());
-+                    cheat.builtin = true;
-+                    cheat.enabled = hz == 30;
 +                    self.cheats.push(cheat);
 +                }
 +            }
@@ -877,7 +897,14 @@ index 0000000..9aa6301
 +
 +    #[test]
 +    fn the_cheat_is_code_and_fits() {
-+        assert!(original_lines().iter().all(|line| crate::cheats::is_code(line)));
++        for hz in RATES {
++            let mode = mode_lines(hz);
++            assert!(mode.iter().all(|line| crate::cheats::is_code(line)));
++            let mut old = Cheat::new("renamed", mode[1..mode.len()-1].to_vec(), Vec::new());
++            assert_eq!(legacy_fps(&old), hz != 30);
++            old.lines[0] = "00000000 00000000".into();
++            assert!(!legacy_fps(&old));
++        }
 +        for hz in [90, 120] {
 +            assert!(lines(hz).iter().all(|line| crate::cheats::is_code(line)), "{hz} Hz");
 +            let mut seen = std::collections::BTreeSet::new();
@@ -3833,7 +3860,7 @@ index 0000000..5fd45ef
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..bf12179 100644
+index 301e984..e7d28de 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -5,11 +5,16 @@ mod audio;
@@ -4947,7 +4974,20 @@ index 301e984..bf12179 100644
          let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
          let room = self.room.as_ref().filter(|_| self.menus.multiplayer_open).map(|connection| {
              let members = connection.members();
-@@ -1848,3 +2403,25 @@ mod tests {
+@@ -1698,7 +2253,11 @@ impl App {
+             }
+         });
+         let cheats = self.game.as_ref().filter(|_| self.menus.cheats_open).map(|game| {
+-            game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
++            let paper_jam = game.system.title.as_ref().is_some_and(|title| zakuro_core::paperjam::supports(title.program_id()));
++            game.system.cheats.iter().map(|cheat| {
++                let hidden = cheat.builtin || (paper_jam && zakuro_core::paperjam::legacy_fps(cheat));
++                (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), hidden)
++            }).collect::<Vec<_>>()
+         });
+         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
+         let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
+@@ -1848,3 +2407,25 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -5471,7 +5511,7 @@ index 8a5163d..6253371 100644
 +    }
 +}
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..9ba5260 100644
+index d3478f8..80a1ffa 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -9,6 +9,8 @@ use winit::keyboard::KeyCode;
@@ -5886,31 +5926,28 @@ index d3478f8..9ba5260 100644
              let mut checkbox = |ui: &mut egui::Ui, index: usize, name: &str, enabled: bool, notes: &str| {
                  let mut on = enabled;
                  let mut response = ui.checkbox(&mut on, name);
-@@ -527,9 +714,11 @@ impl Menus {
+@@ -526,18 +713,9 @@ impl Menus {
+                     actions.push(Action::Cheat(index, on));
                  }
              };
-             // Zakuro's own, tested on this build of the game
+-            // Zakuro's own, tested on this build of the game
 -            if cheats.iter().any(|cheat| cheat.3) {
 -                ui.label(RichText::new("Enhancements").strong());
 -                for (index, (name, enabled, notes, _)) in cheats.iter().enumerate().filter(|(_, cheat)| cheat.3) {
-+            // local: but the frame rate's code, which is the Settings' Frame rate (the indices stay the whole list's)
-+            let listed = |cheat: &(String, bool, String, bool)| cheat.3 && cheat.0 != zakuro_core::paperjam::NAME;
-+            if cheats.iter().any(listed) {
-+                ui.label(RichText::new(tr("Enhancements")).strong());
-+                for (index, (name, enabled, notes, _)) in cheats.iter().enumerate().filter(|(_, cheat)| listed(cheat)) {
-                     checkbox(ui, index, name, *enabled, "");
-                     // what it does to the game and who made it, in sight b4 it gets turned on
-                     ui.indent(index, |ui| ui.label(RichText::new(notes).weak().small()));
-@@ -537,7 +726,7 @@ impl Menus {
-                 ui.separator();
-             }
+-                    checkbox(ui, index, name, *enabled, "");
+-                    // what it does to the game and who made it, in sight b4 it gets turned on
+-                    ui.indent(index, |ui| ui.label(RichText::new(notes).weak().small()));
+-                }
+-                ui.separator();
+-            }
++            // Only file cheats are editable here. Keep the original indices for Action::Cheat.
              if !cheats.iter().any(|cheat| !cheat.3) {
 -                ui.label(RichText::new("No cheats yet. Add one below, or put the cheat file Citra or Azahar has for this game in the cheats folder.").weak());
 +                ui.label(RichText::new(tr("No cheats yet. Add one below, or put the cheat file Citra or Azahar has for this game in the cheats folder.")).weak());
              }
              egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                  for (index, (name, enabled, notes, _)) in cheats.iter().enumerate().filter(|(_, cheat)| !cheat.3) {
-@@ -545,17 +734,17 @@ impl Menus {
+@@ -545,17 +723,17 @@ impl Menus {
                  }
              });
              ui.separator();
@@ -5933,7 +5970,7 @@ index d3478f8..9ba5260 100644
                      actions.push(Action::CheatsFolder);
                  }
              });
-@@ -678,176 +867,103 @@ impl Menus {
+@@ -678,176 +856,103 @@ impl Menus {
          actions
      }
  
@@ -6187,7 +6224,7 @@ index d3478f8..9ba5260 100644
          }
          if *settings != before {
              actions.push(Action::Settings);
-@@ -855,6 +971,240 @@ impl Menus {
+@@ -855,6 +960,240 @@ impl Menus {
          actions
      }
  
@@ -6428,7 +6465,7 @@ index d3478f8..9ba5260 100644
      /// the window of what a game has of its own, when open
      pub fn game_settings(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {
          let mut actions = Vec::new();
-@@ -892,7 +1242,7 @@ impl Menus {
+@@ -892,7 +1231,7 @@ impl Menus {
                  own(ui, &mut game.language, &general.language, language);
                  own(ui, &mut game.recompiled, &general.recompiled, code);
                  ui.separator();
@@ -6437,7 +6474,7 @@ index d3478f8..9ba5260 100644
                  if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
                      game = GameSettings::default();
                  }
-@@ -992,11 +1342,11 @@ impl Menus {
+@@ -992,11 +1331,11 @@ impl Menus {
                  egui::ScrollArea::vertical().max_height(room).show(ui, |ui| ui.label(text.as_str()));
                  ui.horizontal(|ui| {
                      if let Some((_, report)) = self.report.as_ref().filter(|(about, _)| *about == text) {
@@ -6451,7 +6488,7 @@ index d3478f8..9ba5260 100644
                          self.message = None;
                          self.report = None;
                      }
-@@ -1008,6 +1358,121 @@ impl Menus {
+@@ -1008,6 +1347,121 @@ impl Menus {
  /// a row of a game's own settings
  /// ticked, the game has a value of its own, starting from the general one
  /// unticked, it follows the general one, which shows greyed out
@@ -6573,7 +6610,7 @@ index d3478f8..9ba5260 100644
  fn own<T: Clone>(ui: &mut egui::Ui, own: &mut Option<T>, general: &T, row: impl FnOnce(&mut egui::Ui, &mut T)) {
      ui.horizontal(|ui| {
          let mut ticked = own.is_some();
-@@ -1130,7 +1595,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
+@@ -1130,7 +1584,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
          .interactable(false)
          .show(ctx, |ui| {
              egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -6582,7 +6619,7 @@ index d3478f8..9ba5260 100644
              });
          });
  }
-@@ -1206,6 +1671,7 @@ mod tests {
+@@ -1206,6 +1660,7 @@ mod tests {
      #[test]
      fn the_settings_fit_a_short_screen() {
          let ctx = egui::Context::default();
@@ -6590,7 +6627,7 @@ index d3478f8..9ba5260 100644
          let mut menus = Menus { settings_open: true, ..Menus::default() };
          let mut settings = Settings::default();
          let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 360.0));
-@@ -1303,3 +1769,129 @@ mod tests {
+@@ -1303,3 +1758,129 @@ mod tests {
          assert_eq!(key_name(KeyCode::Enter), "Enter");
      }
  }

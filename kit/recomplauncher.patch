@@ -22,58 +22,6 @@ index 553d2ab..cec986e 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 +sha2 = "0.10"
-diff --git a/crates/game/src/cheats.txt b/crates/game/src/cheats.txt
-new file mode 100644
-index 0000000..11a3450
---- /dev/null
-+++ b/crates/game/src/cheats.txt
-@@ -0,0 +1,46 @@
-+[60 FPS v0.3 USA]
-+*citra_enabled
-+00691F00 E5D4103D
-+00691F04 E3510001
-+00691F08 03A01000
-+00691F0C 05C4103D
-+00691F10 EAEC97AC
-+001B7DC4 EA13684D
-+003C257C EEF00A40
-+003C2588 E320F000
-+003C2594 E320F000
-+
-+[dpad analog]
-+*citra_enabled
-+00691F20 E92D4FF1
-+00691F24 E59F4008
-+00691F28 E3A0501E
-+00691F2C E5845000
-+00691F30 EAF4C170
-+00691F34 007D5F00
-+00691F40 E59F0054
-+00691F44 E5901000
-+00691F48 E3510000
-+00691F4C 12411001
-+00691F50 15801000
-+00691F54 1A00000E
-+00691F58 E5941008
-+00691F5C E31100F0
-+00691F60 0A00000B
-+00691F64 E3A02000
-+00691F68 E3A03000
-+00691F6C E3110010
-+00691F70 13A0209C
-+00691F74 E3110020
-+00691F78 13E0209B
-+00691F7C E3110040
-+00691F80 13A0309C
-+00691F84 E3110080
-+00691F88 13E0309B
-+00691F8C E1C420B0
-+00691F90 E1C430B2
-+00691F94 E5940008
-+00691F98 EAE9D80B
-+00691F9C 007D5F00
-+003C24F4 EA0B3E89
-+00107FC8 EA1627DC
 diff --git a/crates/game/src/header.rs b/crates/game/src/header.rs
 new file mode 100644
 index 0000000..720eb0c
@@ -315,10 +263,10 @@ index 29cf028..0db0104 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..90e8244
+index 0000000..5bcebc3
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,250 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
@@ -331,9 +279,6 @@ index 0000000..90e8244
 +use recomp3ds::rom::Title;
 +
 +use crate::TITLE;
-+
-+// the 60 FPS code and the D-pad that walks like the circle pad, made for the USA copy only
-+const CHEATS: &str = include_str!("cheats.txt");
 +
 +// Bump this when the recompiler or the data it builds changes.
 +const BUILD_VERSION: &str = "1";
@@ -369,7 +314,7 @@ index 0000000..90e8244
 +        if input.is_some() { format!("wrong-input game {err}") } else { err }
 +    })?;
 +    if id != TITLE {
-+        println!("Note: title {id} is not the USA copy this kit was made for; the 60 FPS and D-pad codes are not installed.");
++        println!("Note: title {id} is not the USA copy this kit was made for; the built-in frame rate settings require the USA edition.");
 +    }
 +    // (the library and the hints are named after the copy's own title id)
 +    let lib = data.join("recompiled").join(format!("{id}.{}", std::env::consts::DLL_EXTENSION));
@@ -377,7 +322,6 @@ index 0000000..90e8244
 +    let same_copy = source == kept || kept.is_file() && same_file_contents(source, &kept).unwrap_or(false);
 +    if same_copy && lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
 +        remove_work(&work).map_err(fs_error)?;
-+        write_cheats(data, &id)?;
 +        println!("progress 1 Already built");
 +        return Ok(());
 +    }
@@ -464,7 +408,6 @@ index 0000000..90e8244
 +            fs::remove_file(other).map_err(fs_error)?;
 +        }
 +    }
-+    write_cheats(data, &id)?;
 +    if !same_copy {
 +        fs::rename(&staged_rom, &kept).map_err(fs_error)?;
 +        if hints.exists() {
@@ -476,16 +419,6 @@ index 0000000..90e8244
 +    remove_work(&work).map_err(fs_error)?;
 +    println!("progress 1 Ready to play");
 +    Ok(())
-+}
-+
-+/// the cheats file is written only when it is missing: the player's own changes stay
-+fn write_cheats(data: &Path, id: &str) -> Result<(), String> {
-+    let path = data.join("cheats").join(format!("{id}.txt"));
-+    if id != TITLE || path.exists() {
-+        return Ok(());
-+    }
-+    fs::create_dir_all(path.parent().unwrap()).map_err(fs_error)?;
-+    fs::write(path, CHEATS).map_err(fs_error)
 +}
 +
 +fn remove_work(path: &Path) -> io::Result<()> {

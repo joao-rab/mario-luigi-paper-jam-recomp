@@ -215,7 +215,7 @@ static DWORD WINAPI worker(LPVOID arg) {
 	/* (a decrypted game can carry a header that says encrypted: --prepare looks at the contents and decides) */
 	if (!decrypted) post(L"  the header says encrypted: the program will check whether the contents are already decrypted\n");
 	post(L"  title %016llX\n", id);
-	if (id != TITLE_ID) post(L"  (not the USA copy this kit was made for: the 60 FPS and D-pad codes are not installed)\n");
+	if (id != TITLE_ID) post(L"  (not the USA copy this kit was made for: the built-in frame rate settings require the USA edition)\n");
 	if (*a_cc && !exists(a_cc)) { post(L"ERROR: compiler not found: %ls\n", a_cc); goto end; }
 	if (*a_cc) post(L"  compiler: %ls\n", a_cc); else post(L"  compiler: gcc or clang on this PC, else Zig (downloaded for this build only, about 100 MB)\n");
 	for (int i = 0; PROGRAM_FILES[i]; i++) {

@@ -82,9 +82,10 @@ with tempfile.TemporaryDirectory(prefix="paper jam ") as temporary:
     assert (data / "game/game.3ds").read_bytes() == valid.read_bytes()
     # the other title's library goes: the program must not pick it over this one
     assert not list((data / "recompiled").glob("0004000000132600.*so")) and not list((data / "recompiled").glob("0004000000132600.dll"))
-    # the 60 FPS and D-pad codes are written once; the player's own changes survive a rebuild
+    # Fresh installs ship no cheats. Rebuilds preserve user files.
     cheat = data / "cheats/0004000000132700.txt"
-    assert "[60 FPS v0.3 USA]" in cheat.read_text() and "[dpad analog]" in cheat.read_text()
+    assert not cheat.exists()
+    cheat.parent.mkdir(parents=True, exist_ok=True)
     cheat.write_text("user change")
     valid.unlink()
     result = prepare()
