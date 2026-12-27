@@ -210,3 +210,12 @@ The release ZIP carries the setup, the program and `SDL3.dll` (SDL 3.4.16).
 The kit's setup and the changes to Zakuro in `kit/zakuro-local.patch` are licensed under the [GNU General Public License v3.0 or later](LICENSE). Zakuro and 3dsrecomp are MIT-licensed; their notices stay with their code. See `files\SDL3-LICENSE.txt` for SDL's license (zlib).
 
 *Mario & Luigi: Paper Jam* belongs to Nintendo. Use your own legally obtained copy of the game. Keep the game files, saves and the generated install folder private.
+
+## GPU depth sharing and frame pacing
+
+The source kit now shares overlapping depth buffer rows on the GPU when compatible.
+Set `ZAKURO_DEPTH_SHARE=0` to compare with the previous path.
+During gameplay with VSync on and a frame rate above the monitor refresh rate,
+the experimental scheduler targets one presentation per refresh. Fast forward
+keeps its own timing. In the log, `pacing-grid` marks activation and `pacing-vk`
+reports Vulkan call intervals over 300 presentations, not physical scanout.
