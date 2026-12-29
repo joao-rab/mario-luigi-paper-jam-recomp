@@ -77,7 +77,7 @@ MarioLuigiPaperJam\
 
 ## Frame rate and CPU clock
 
-**Settings → Display → Frame rate** controls the built-in frame rate on the USA edition. Choose 30 for the original timing or 60 for normal play. No cheat file is required. The experimental 90 and 120 FPS modes may speed up some animations, particularly in papercraft battles. Switch to 30 if a sequence gets stuck.
+**Settings → Display → Frame rate** controls the built-in frame rate on the USA edition. Choose 30 for the original timing or 60 for normal play. No cheat file is required. The experimental 90 and 120 FPS modes may speed up some animations and cutscenes. Switch to 30 if a sequence gets stuck.
 
 **Settings → Display → VSync** has three choices: Off, **Classic** (plain FIFO: pictures wait in a queue) and **No queue** (the newest picture at each refresh of the monitor; where the graphics card can't, it is like Classic). It changes at once. Fast forward never waits for the monitor. It is off by default. The FPS counter shows the new pictures the game draws.
 
