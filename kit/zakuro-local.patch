@@ -480,10 +480,10 @@ index a5c9eaf..f418ecb 100644
  
 diff --git a/crates/zakuro-core/src/paperjam.rs b/crates/zakuro-core/src/paperjam.rs
 new file mode 100644
-index 0000000..a93ad63
+index 0000000..aa45254
 --- /dev/null
 +++ b/crates/zakuro-core/src/paperjam.rs
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,498 @@
 +//! local: Mario & Luigi: Paper Jam's frame rate setting, first version.
 +//!
 +//! The built-in 60 FPS patch (the game's frame mode forced to 0) is what makes the game run at 60. The game keeps time in 60ths:
@@ -589,8 +589,10 @@ index 0000000..a93ad63
 +
 +/// The stubs go here: past the code, below the frame mode hook at 0x691F00
 +const CAVE: u32 = 0x0069_1400;
-+const CAVE_END: u32 = GIANT_STUBS - 4;
-+const HAMMER_PREVIOUS_Y: u32 = CAVE_END;
++const HAMMER_PREVIOUS_Y: u32 = GIANT_STUBS - 4;
++const UI_STEP: u32 = HAMMER_PREVIOUS_Y - 4;
++const UI_ADD: u32 = UI_STEP - 16;
++const CAVE_END: u32 = UI_ADD;
 +const PAD: u32 = 0x007C_28D0;
 +
 +/// A script command moves the battle camera "by this much in n steps". The bosses' flights ask for one step, again every
@@ -783,6 +785,11 @@ index 0000000..a93ad63
 +    let interval = add(&stub);
 +    assert!(next <= CAMERA_STUB);
 +
++    // Two UI counters originally add 1 per pass. Preserve ip and flags:
++    // push {ip,lr}; ldr ip,[pc,#4]; add r0,r0,ip; pop {ip,pc}.
++    for (i, word) in [0xE92D_5000u32, 0xE59F_C004, 0xE080_000C, 0xE8BD_9000].into_iter().enumerate() {
++        words.push((UI_ADD + i as u32 * 4, word));
++    }
 +    let branch = |from: u32, to: u32| 0xEA00_0000 | (((to as i64 - from as i64 - 8) / 4) as u32 & 0x00FF_FFFF);
 +    let guard = |(address, value): (u32, u32)| format!("5{address:07X} {value:08X}");
 +    let mut lines = vec![guard(GUARD)];
@@ -790,6 +797,19 @@ index 0000000..a93ad63
 +    lines.push("D2000000 00000000".to_owned());
 +    // the module's two literals tell it from anything else loaded there
 +    let module = [guard(SIXTY), guard((GIANT_STEP.0 + 8, GIANT_STEP.1)), guard((GIANT_DELTA.0 + 8, GIANT_DELTA.1))];
++    // Require CraftBattle's two original literals even when returning to 30.
++    // Redirect the cursor and low-energy flash only, not the gauge value.
++    for from in [0x0018_B0CC, 0x0082_D29C] {
++        let op = if hz == 30 { 0xE280_0001 } else { branch(from, UI_ADD) | 0x0100_0000 };
++        lines.extend(module[1..].iter().cloned());
++        lines.push(format!("{from:08X} {op:08X}"));
++        lines.push("D2000000 00000000".to_owned());
++    }
++    // CRhythmUI::Kinopio playback rate, independent of the music/input clock.
++    let speed = (30.0f32 / hz as f32).to_bits();
++    lines.extend(module[1..].iter().cloned());
++    lines.push(format!("009CCCB8 {speed:08X}"));
++    lines.push("D2000000 00000000".to_owned());
 +    for (from, to) in [(GIANT_INTERVAL.0, interval), (GIANT_STEP.0, step), (GIANT_DELTA.0, delta)] {
 +        lines.extend(module.iter().cloned());
 +        lines.push(format!("{from:08X} {:08X}", branch(from, to)));
@@ -819,7 +839,15 @@ index 0000000..a93ad63
 +    /// local: at the end of each frame, the next one's step for the TICKED sites
 +    pub(crate) fn frame_rate_tick(&mut self) {
 +        let hz = CURRENT.load(Ordering::Relaxed);
-+        if hz <= 60 || !self.title.as_ref().is_some_and(|title| supports(title.program_id())) {
++        if !self.title.as_ref().is_some_and(|title| supports(title.program_id())) {
++            return;
++        }
++        // The cursor is shared with normal dialogs. Fall back to the original
++        // increment as soon as CraftBattle unloads, including after state loads.
++        let giant = self.cro.modules.iter().any(|m| m.name == "CraftBattle");
++        let advance = !giant || hz <= 30 || self.frames % u64::from(hz / 30) == 0;
++        self.memory.write32_privileged(UI_STEP, u32::from(advance));
++        if hz <= 60 {
 +            return;
 +        }
 +        let mut phase = PHASE.load(Ordering::Relaxed);
