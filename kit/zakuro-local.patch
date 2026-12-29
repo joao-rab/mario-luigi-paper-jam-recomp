@@ -480,10 +480,10 @@ index a5c9eaf..f418ecb 100644
  
 diff --git a/crates/zakuro-core/src/paperjam.rs b/crates/zakuro-core/src/paperjam.rs
 new file mode 100644
-index 0000000..32d36e8
+index 0000000..a93ad63
 --- /dev/null
 +++ b/crates/zakuro-core/src/paperjam.rs
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,470 @@
 +//! local: Mario & Luigi: Paper Jam's frame rate setting, first version.
 +//!
 +//! The built-in 60 FPS patch (the game's frame mode forced to 0) is what makes the game run at 60. The game keeps time in 60ths:
@@ -589,7 +589,9 @@ index 0000000..32d36e8
 +
 +/// The stubs go here: past the code, below the frame mode hook at 0x691F00
 +const CAVE: u32 = 0x0069_1400;
-+const CAVE_END: u32 = GIANT_STUBS;
++const CAVE_END: u32 = GIANT_STUBS - 4;
++const HAMMER_PREVIOUS_Y: u32 = CAVE_END;
++const PAD: u32 = 0x007C_28D0;
 +
 +/// A script command moves the battle camera "by this much in n steps". The bosses' flights ask for one step, again every
 +/// frame: a whole frame's move at 30 FPS (2 a frame), and twice the speed at 60, leaving Mario and Luigi behind. Asking
@@ -677,6 +679,39 @@ index 0000000..32d36e8
 +    let back = ((BALL_REST as i64 - (next + 12) as i64 - 8) / 4) as u32 & 0x00FF_FFFF;
 +    calls.push((BALL.0, next));
 +    for word in [0xE92D_4010, 0xE1A0_4000, vldr(0xE, 0, 0), 0xEA00_0000 | back, 1.0f32.to_bits()] {
++        words.push((next, word));
++        next += 4;
++    }
++    // PcSoloHammerP is dispatched at 60 ticks/s. Applying 60/hz again
++    // to its local timers slows each copy and delays the action command.
++    // Only replace loads of the battle step inside the hammer routines.
++    for (d, sites) in [
++        (16, &[0x29AE30][..]),
++        (0, &[0x29B05C, 0x29B194, 0x29B4F8, 0x29B970, 0x29BAD0, 0x29BB88,
++              0x29CD50, 0x29CE24, 0x29FE5C, 0x2A05F8, 0x2A0964, 0x2A1308,
++              0x2A16FC, 0x2A2150][..]),
++        (2, &[0x2A202C, 0x2A2074][..]),
++    ] {
++        for &address in sites {
++            calls.push((address, 0xEB00_0000 | ((next - address - 8) >> 2)));
++        }
++        for word in [vldr(14, d, 0), BX_LR, 1.0f32.to_bits()] {
++            words.push((next, word));
++            next += 4;
++        }
++    }
++    // The hammer checks Y only once per battle tick. The regular edge
++    // lasts one display frame, so also accept the immediately preceding
++    // frame here. All three callers only test the result for nonzero.
++    for address in [0x29B294, 0x29B634, 0x29BCA8] {
++        calls.push((address, 0xEB00_0000 | ((next - address - 8) >> 2)));
++    }
++    // ldr r1, =PAD; ldr r1,[r1,#8]; ldr r0, previous_y;
++    // orr r1,r1,r0; and r0,r1,#0x800; bx lr
++    let previous = HAMMER_PREVIOUS_Y - (next + 16);
++    assert!(previous < 4096);
++    for word in [0xE59F_1010, 0xE591_1008, 0xE59F_0000 | previous,
++                 0xE181_1000, 0xE201_0B02, BX_LR, PAD] {
 +        words.push((next, word));
 +        next += 4;
 +    }
@@ -790,6 +825,9 @@ index 0000000..32d36e8
 +        let mut phase = PHASE.load(Ordering::Relaxed);
 +        let step: f32 = if tick(&mut phase, hz) { 1.0 } else { 0.0 };
 +        PHASE.store(phase, Ordering::Relaxed);
++        let mut edge = [0; 4];
++        self.memory.read_bytes(PAD + 8, &mut edge);
++        self.memory.write32_privileged(HAMMER_PREVIOUS_Y, u32::from_le_bytes(edge) & 0x800);
 +        self.memory.write32_privileged(TICK, step.to_bits());
 +        self.memory.write32_privileged(SCALE, (step * hz as f32 / 60.0).to_bits());
 +    }
