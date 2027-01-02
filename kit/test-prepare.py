@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="paper jam ") as temporary:
 
     # another title builds, without the USA copy's codes
     result = prepare(f"--game={other}")
-    assert result.returncode == 0 and "not the USA copy" in result.stdout
+    assert result.returncode == 0 and "not a USA or European copy" in result.stdout
     assert not (data / "cheats/0004000000132600.txt").exists()
 
     # a decrypted game under a header that says encrypted: taken, corrected in the kept copy only

@@ -1,12 +1,13 @@
-/* MarioLuigiPaperJam-Setup.exe: installs a playable Mario & Luigi: Paper Jam folder from the player's own copy.
- * It travels in the Windows ZIP beside MarioLuigiPaperJam.exe (the same program RecompLauncher uses). The window is the
+/* MarioLuigiPaperJam.exe --setup: installs a playable Mario & Luigi: Paper Jam folder from the player's own copy.
+ * It is linked into MarioLuigiPaperJam.exe itself (standalone.patch, build_setup.sh): opened with no game installed beside
+ * it, the program shows this window. The window is the
  * Tales of Hearts R kit's setup design (design.h, languages.h); the steps run here, on a thread:
- *   1. checks the ROM (a 3DS title, decrypted, the USA copy) and the compiler picked, if any
- *   2. copies the program and its files from beside the setup into the install folder
- *   3. runs <install>\MarioLuigiPaperJam.exe --prepare --game=<ROM>: it keeps the copy as game\game.3ds and recompiles it
- *      (with the compiler picked, else gcc/clang on PATH, else Zig downloaded into its scratch folder and deleted after)
+ *   1. checks the ROM (a 3DS title, decrypted, the USA or European copy) and the compiler picked, if any
+ *   2. copies this program, and the files beside it, into the install folder
+ *   3. runs <install>\MarioLuigiPaperJam.exe --prepare --game=<ROM>: it recompiles the copy where it is and names it in data\zakuro\settings.toml
+ *      (with the compiler picked, else Zig downloaded into its scratch folder and deleted after)
  *   4. the program installs the DLL into recompiled\ (its "progress" lines move the steps)
- *   5. a ROM an older setup put in game\ goes (the program plays game\game.3ds)
+ *   5. Trace.cmd
  * Nothing is written outside the install folder. Win32 only (mingw-w64 or llvm-mingw: see build_setup.sh).
  * The fields are kept in MarioLuigiPaperJam-Setup.ini. */
 #ifndef UNICODE
@@ -39,11 +40,12 @@
 #define WM_APP_STEP (WM_APP + 3)
 #define STEPS 5
 #define TITLE_ID 0x0004000000132700ull   /* Mario & Luigi: Paper Jam, USA */
+#define TITLE_ID_EUR 0x0004000000132800ull   /* Paper Jam Bros., Europe */
 enum { F_ROM, F_CC, F_DEST, NF };
 enum { ID_EDIT=100, ID_BROWSE=120, ID_START=200, ID_OPEN, ID_KEEP, ID_LANG, ID_COPY, ID_LOG };
 #include "languages.h"
 #define GAME L"Mario & Luigi: Paper Jam"
-#define REGION L"USA"
+#define REGION L"USA / EUR"
 #define ACCENT RGB(176,44,52)
 #define BRIGHT RGB(255,128,110)
 static HINSTANCE hinst;
@@ -122,9 +124,14 @@ static int read_rom(const wchar_t *path, unsigned long long *id, int *decrypted)
 	return ok;
 }
 
-/* ---- the program files that travel with the setup in the ZIP, copied into the install folder */
+/* ---- the program (this very file) and the files beside it in the ZIP, copied into the install folder */
 static const wchar_t *PROGRAM_FILES[] = { L"MarioLuigiPaperJam.exe", L"SDL3.dll", L"SDL3-LICENSE.txt", L"Zakuro-LICENSE.txt", L"LICENSE", L"README.md", 0 };
 #define GAME_EXE PROGRAM_FILES[0]
+/* where a program file comes from: the program is the running one, the rest sits beside it */
+static void program_file(int i, wchar_t *out) {
+	if (i == 0) GetModuleFileNameW(NULL, out, MAX_PATH);
+	else full(PROGRAM_FILES[i], out);
+}
 
 /* an environment block: this process's, without the names in drop and with the given NAME=value pairs (NULL-terminated lists) */
 static wchar_t *make_env(const wchar_t **set, const wchar_t **drop) {
@@ -200,9 +207,9 @@ static int run_child(wchar_t *cmd, const wchar_t *cwd, wchar_t *env) {
 	return (int)code;
 }
 
-/* the install: the program files from beside the setup into the install folder, then the program's own --prepare
-   (the same one RecompLauncher runs): it checks the copy, keeps it in game\, recompiles it (downloading Zig into its
-   scratch folder when there is no compiler), installs the library, and cleans up after itself */
+/* the install: the program files into the install folder, then the program's own --prepare
+   (the same one RecompLauncher runs): it checks the copy, recompiles it (downloading Zig into its
+   scratch folder when no compiler is picked), installs the library, and cleans up after itself */
 static DWORD WINAPI worker(LPVOID arg) {
 	(void)arg;
 	int ok = 0;
@@ -215,56 +222,44 @@ static DWORD WINAPI worker(LPVOID arg) {
 	/* (a decrypted game can carry a header that says encrypted: --prepare looks at the contents and decides) */
 	if (!decrypted) post(L"  the header says encrypted: the program will check whether the contents are already decrypted\n");
 	post(L"  title %016llX\n", id);
-	if (id != TITLE_ID) post(L"  (not the USA copy this kit was made for: the built-in frame rate settings require the USA edition)\n");
+	if (id != TITLE_ID && id != TITLE_ID_EUR) post(L"  (not a USA or European copy this kit was made for: the built-in frame rate settings require one of them)\n");
 	if (*a_cc && !exists(a_cc)) { post(L"ERROR: compiler not found: %ls\n", a_cc); goto end; }
-	if (*a_cc) post(L"  compiler: %ls\n", a_cc); else post(L"  compiler: gcc or clang on this PC, else Zig (downloaded for this build only, about 100 MB)\n");
+	if (*a_cc) post(L"  compiler: %ls\n", a_cc); else post(L"  compiler: Zig (downloaded for this build only, about 100 MB)\n");
 	for (int i = 0; PROGRAM_FILES[i]; i++) {
-		full(PROGRAM_FILES[i], from);
+		program_file(i, from);
 		if (!exists(from) && i < 2) { post(L"ERROR: %ls is missing beside the setup. Extract the whole ZIP and run the setup from that folder.\n", PROGRAM_FILES[i]); goto end; }
 	}
 	/* 2 */
 	if (!step(1)) goto end;
 	mkdirs(a_dest);
 	for (int i = 0; PROGRAM_FILES[i]; i++) {
-		full(PROGRAM_FILES[i], from); swprintf(t, MAX_PATH, L"%ls\\%ls", a_dest, PROGRAM_FILES[i]);
+		program_file(i, from); swprintf(t, MAX_PATH, L"%ls\\%ls", a_dest, PROGRAM_FILES[i]);
 		if (!exists(from) || !_wcsicmp(from, t)) continue;   /* (installing into the extracted folder itself) */
 		if (!CopyFileW(from, t, FALSE)) { post(L"ERROR: could not copy %ls (error %lu; is the game open?)\n", PROGRAM_FILES[i], GetLastError()); goto end; }
 		post(L"  %ls\n", PROGRAM_FILES[i]);
 	}
-	/* 3, 4: the program's --prepare, in the install folder; RecompLauncher's variables would send its data elsewhere */
+	/* 3, 4: the program's --prepare, in the install folder; RecompLauncher's variables would send its data elsewhere,
+	   and a CC left on this PC would stand in for the compiler the log names */
 	swprintf(exe, MAX_PATH, L"%ls\\%ls", a_dest, GAME_EXE);
 	{
 		static wchar_t e_cc[MAX_PATH + 24], cmd[4 * MAX_PATH];
 		swprintf(e_cc, MAX_PATH + 24, L"ZAKURO_PREPARE_CC=%ls", a_cc);
 		const wchar_t *set[] = { e_cc, 0 };
-		const wchar_t *drop[] = { L"RECOMPLAUNCHER", L"RECOMPLAUNCHER_DATA", L"RECOMPLAUNCHER_MODE", 0 };
+		const wchar_t *drop[] = { L"RECOMPLAUNCHER", L"RECOMPLAUNCHER_DATA", L"RECOMPLAUNCHER_MODE", L"CC", 0 };
 		wchar_t *env = make_env(*a_cc ? set : set + 1, drop);
-		swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" --prepare \"--game=%ls\"", exe, a_rom);
+		swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" --prepare --keep-in-place \"--game=%ls\"", exe, a_rom);
 		int rc = run_child(cmd, a_dest, env);
 		free(env);
 		if (cancel) goto end;
 		if (rc) { post(L"ERROR: the recompile stopped (code %d): see the messages above\n", rc); goto end; }
 	}
-	/* 5: Trace.cmd, the game with Zakuro's frame pacing tracer (see the README); the copy the program keeps is game\game.3ds; a ROM an older setup put in game\ is no longer needed */
+	/* 5: Trace.cmd, the game with Zakuro's frame pacing tracer (see the README) */
 	step(4);
 	{
 		static const char TRACE[] = "@echo off\r\nrem Starts the game with Zakuro's frame pacing tracer: every 5 seconds logs\\zakuro.log gets the pictures\r\nrem a second, the waits by caller and the changes of the words in ZAKURO_TRACE_WATCH (hex, comma separated).\r\nset ZAKURO_TRACE_FRAMES=1\r\nstart \"\" \"%~dp0MarioLuigiPaperJam.exe\" %*\r\n";
 		swprintf(t, MAX_PATH, L"%ls\\Trace.cmd", a_dest);
 		HANDLE tf = CreateFileW(t, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); DWORD tn;
 		if (tf != INVALID_HANDLE_VALUE) { WriteFile(tf, TRACE, sizeof TRACE - 1, &tn, NULL); CloseHandle(tf); }
-		swprintf(t, MAX_PATH, L"%ls\\game\\*", a_dest);
-		WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(t, &fd);
-		if (h != INVALID_HANDLE_VALUE) {
-			do {
-				if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || !_wcsicmp(fd.cFileName, L"game.3ds")) continue;
-				const wchar_t *dot = wcsrchr(fd.cFileName, L'.');
-				if (!dot || (_wcsicmp(dot, L".cci") && _wcsicmp(dot, L".3ds") && _wcsicmp(dot, L".cxi") && _wcsicmp(dot, L".cia"))) continue;
-				swprintf(t, MAX_PATH, L"%ls\\game\\%ls", a_dest, fd.cFileName);
-				if (!_wcsicmp(t, a_rom)) continue;   /* (never the file the player picked) */
-				if (DeleteFileW(t)) post(L"  removed the old copy game\\%ls (the game uses game\\game.3ds)\n", fd.cFileName);
-			} while (FindNextFileW(h, &fd));
-			FindClose(h);
-		}
 	}
 	ok = 1;
 end:
@@ -314,6 +309,10 @@ static void load_fields(void) {
 			if (h != INVALID_HANDLE_VALUE) { wchar_t *s = wcsrchr(pat, L'\\'); *s = 0; swprintf(t, MAX_PATH, L"%ls\\%ls", pat, fd.cFileName); FindClose(h); SetWindowTextW(h_edit[F_ROM], t); break; }
 		}
 	}
+	if (!GetWindowTextLengthW(h_edit[F_DEST])) {   /* (opened in an installed folder: that one again) */
+		full(L"prepared-version", t);
+		if (exists(t)) SetWindowTextW(h_edit[F_DEST], here);
+	}
 	if (!GetWindowTextLengthW(h_edit[F_DEST])) { full(L"..\\MarioLuigiPaperJam", t); SetWindowTextW(h_edit[F_DEST], t); }
 }
 static void save_fields(void) {
@@ -327,6 +326,7 @@ static void enable_inputs(BOOL on) { for (int i = 0; i < NF; i++) { EnableWindow
 static void start(void) {
 	get_text(F_ROM, a_rom, MAX_PATH); get_text(F_CC, a_cc, MAX_PATH); get_text(F_DEST, a_dest, MAX_PATH);
 	if (!*a_rom || !exists(a_rom)) { MessageBoxW(hwnd, T->need[F_ROM], T->title, MB_ICONWARNING); SetFocus(h_edit[F_ROM]); return; }
+	{ wchar_t r[MAX_PATH]; if (GetFullPathNameW(a_rom, MAX_PATH, r, NULL)) wcscpy(a_rom, r); }   /* (settings.toml names it) */
 	if (!*a_dest) { MessageBoxW(hwnd, T->need[F_DEST], T->title, MB_ICONWARNING); SetFocus(h_edit[F_DEST]); return; }
 	wchar_t d[MAX_PATH]; if (GetFullPathNameW(a_dest, MAX_PATH, d, NULL)) wcscpy(a_dest, d);
 	if (wcslen(a_dest) > MAX_PATH - 80) { MessageBoxW(hwnd, T->longpath, T->title, MB_ICONWARNING); return; }
@@ -433,8 +433,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 	return DefWindowProcW(h, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
-	(void)prev; (void)cmdline;
+int game_setup(void) {
+	HINSTANCE hi = GetModuleHandleW(NULL);
 	hinst = hi;
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -448,12 +448,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
 	RECT r = { 0, 0, S(WIDE), S(HIGH) }; DWORD st = WS_CLIPCHILDREN | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 	AdjustWindowRectExForDpi(&r, st, FALSE, 0, GetDpiForSystem());
 	HWND w = CreateWindowExW(0, L"ZakuroGameSetup", T->title, st, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, hi, NULL);
+	if (!w) { CoUninitialize(); return 1; }
 	UINT wd = fit_dpi(GetDpiForWindow(w), MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST));
 	if (wd != dpi) { dpi = wd; r = (RECT){ 0, 0, S(WIDE), S(HIGH) }; AdjustWindowRectExForDpi(&r, st, FALSE, 0, GetDpiForSystem()); SetWindowPos(w, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER); set_fonts(); layout(); }
 	RECT wa, wr;
 	if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0) && GetWindowRect(w, &wr))
 		SetWindowPos(w, NULL, wa.left + (wa.right - wa.left - wr.right + wr.left) / 2, wa.top + (wa.bottom - wa.top - wr.bottom + wr.top) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-	ShowWindow(w, show); UpdateWindow(w);
+	ShowWindow(w, SW_SHOWNORMAL); UpdateWindow(w);
 	MSG m;
 	while (GetMessageW(&m, NULL, 0, 0)) { if (!IsDialogMessageW(w, &m)) { TranslateMessage(&m); DispatchMessageW(&m); } }
 	CoUninitialize();

@@ -16,15 +16,15 @@ Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your 
 | System | Windows 10 or 11 x64, or [Linux x86-64](#linux-x86-64) |
 | GPU | A Vulkan-capable GPU with current drivers. Custom textures need the 3D drawn on the GPU. |
 | Game | Your own **decrypted** copy (`.cci`, `.3ds` or `.cxi`). The setup checks the copy and refuses encrypted ones. |
-| C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
+| C compiler | Optional. With none picked, Windows downloads Zig (about 100 MB) for that build only and checks it against its SHA-256; Linux uses gcc or clang, or Zig when there is neither. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**You do not need to install a compiler.** A decrypted dump whose header still says encrypted (some tools leave it so) is accepted: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused. Other regions may run, but frame rate selection requires the USA edition.
+**You do not need to install a compiler.** A decrypted dump whose header still says encrypted (some tools leave it so) is accepted: the game reads your file as it is and does not change it. A truly encrypted dump is refused. The USA edition (`0004000000132700`) and the European one (`0004000000132800`) are supported. Other regions may run, but frame rate selection requires one of these two.
 
 ## Installing
 
 1. Download `MarioLuigiPaperJam-vX.Y-windows-x64.zip` from this project's **Releases** page and extract all of it.
-2. Open **`MarioLuigiPaperJam-Setup.exe`** (opening `MarioLuigiPaperJam.exe` before installing brings the setup up too). Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
+2. Open **`MarioLuigiPaperJam.exe`**: with no game installed beside it, it opens the setup (`MarioLuigiPaperJam.exe --setup` opens it again at any time). Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
 3. Fill in the three fields. Use **Browse** to change a path.
 4. Click **Install**. The progress bar and the **Build log** show each step. Recompiling takes about ten minutes. When it finishes, click **Play**, or run `MarioLuigiPaperJam.exe` from the install folder.
 
@@ -34,7 +34,7 @@ Build a native Windows or Linux version of *Mario & Luigi: Paper Jam* from your 
 | **C compiler** | Leave it empty, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
 | **Install folder** | A separate, writable folder for the finished game |
 
-The setup copies the program into the install folder and runs `MarioLuigiPaperJam.exe --prepare`, which keeps your copy as `game\game.3ds`, recompiles it and installs the library. **Nothing is written outside the install folder**: the build's caches stay in the folder's scratch space and are deleted afterwards, and the game keeps its settings in `data\`.
+The setup copies the program into the install folder and runs `MarioLuigiPaperJam.exe --prepare`, which recompiles your copy and installs the library. **The game reads your ROM where it is**: the setup does not copy it, it writes its path in `data\zakuro\settings.toml` (`rom = '...'`). Don't move or delete the file; if you do, opening the game brings the setup back. **Nothing is written outside the install folder**: the build's caches stay in the folder's scratch space and are deleted afterwards, and the game keeps its settings in `data\`.
 
 ### Updating and recompiling
 
@@ -64,7 +64,7 @@ The game's data (copy, library, saves, settings, logs) goes to `${XDG_DATA_HOME:
 MarioLuigiPaperJam\
 ├─ MarioLuigiPaperJam.exe   opens the game directly (no library window)
 ├─ SDL3.dll                Switch Pro input on Windows (keep SDL3-LICENSE.txt beside it)
-├─ game\                   your copy of the game
+├─ game\                   RecompLauncher only: its copy of the game (the setup creates no such folder)
 ├─ recompiled\             0004000000132700.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
 ├─ states\                 save states (slots 1 to 9)
@@ -77,7 +77,7 @@ MarioLuigiPaperJam\
 
 ## Frame rate and CPU clock
 
-**Settings → Display → Frame rate** controls the built-in frame rate on the USA edition. Choose 30 for the original timing or 60 for normal play. No cheat file is required. The experimental 90 and 120 FPS modes may speed up some animations and cutscenes. Switch to 30 if a sequence gets stuck.
+**Settings → Display → Frame rate** controls the built-in frame rate on the USA and European editions. Choose 30 for the original timing or 60 for normal play. No cheat file is required. The experimental 90 and 120 FPS modes may speed up some animations and cutscenes. Switch to 30 if a sequence gets stuck.
 
 **Settings → Display → VSync** has three choices: Off, **Classic** (plain FIFO: pictures wait in a queue) and **No queue** (the newest picture at each refresh of the monitor; where the graphics card can't, it is like Classic). It changes at once. Fast forward never waits for the monitor. It is off by default. The FPS counter shows the new pictures the game draws.
 
@@ -189,13 +189,9 @@ git apply --whitespace=nowarn ../kit/recomplauncher.patch
 cargo build --release -p zakuro-game
 ```
 
-The program is `MarioLuigiPaperJam`; the recompiler (3dsrecomp, at the commit Zakuro pins) is built into it. Linux needs `libasound2-dev`, `libudev-dev` and `pkg-config`. The Windows setup needs mingw-w64 or LLVM-MinGW:
+The program is `MarioLuigiPaperJam`; the recompiler (3dsrecomp, at the commit Zakuro pins) is built into it. Linux needs `libasound2-dev`, `libudev-dev` and `pkg-config`. The Windows setup is linked into the program: apply `kit/setup/standalone.patch` too and run `sh kit/setup/build_setup.sh <zakuro> <target> v1.0` (needs mingw-w64: `x86_64-w64-mingw32-gcc` and `windres`).
 
-```bash
-sh kit/setup/build_setup.sh
-```
-
-The release ZIP carries the setup, the program and `SDL3.dll` (SDL 3.4.16).
+The release ZIP carries the program (game and setup in one) and `SDL3.dll` (SDL 3.4.16).
 
 ## Credits
 

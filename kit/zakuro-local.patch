@@ -480,10 +480,10 @@ index a5c9eaf..f418ecb 100644
  
 diff --git a/crates/zakuro-core/src/paperjam.rs b/crates/zakuro-core/src/paperjam.rs
 new file mode 100644
-index 0000000..aa45254
+index 0000000..caf2b9b
 --- /dev/null
 +++ b/crates/zakuro-core/src/paperjam.rs
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,570 @@
 +//! local: Mario & Luigi: Paper Jam's frame rate setting, first version.
 +//!
 +//! The built-in 60 FPS patch (the game's frame mode forced to 0) is what makes the game run at 60. The game keeps time in 60ths:
@@ -499,8 +499,46 @@ index 0000000..aa45254
 +
 +use crate::cheats::Cheat;
 +
-+/// Mario & Luigi: Paper Jam (USA), the region the addresses are from
-+const TITLES: [u64; 1] = [0x0004_0000_0013_2700];
++/// Mario & Luigi: Paper Jam (USA), the region the addresses are written for
++const USA: u64 = 0x0004_0000_0013_2700;
++/// Paper Jam Bros. (Europe): the same code moved about, see EUR_ADDRESSES
++const EUR: u64 = 0x0004_0000_0013_2800;
++
++/// (USA address, the same instruction or vtable entry in the European game). What isn't code there (the stubs'
++/// space past .text, the button data and the giant battle's module) sits at the same address in both.
++const EUR_ADDRESSES: &[(u32, u32)] = &include!("paperjam_eur.rs");
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Region {
++    Usa,
++    Eur,
++}
++
++impl Region {
++    fn of(program_id: u64) -> Option<Self> {
++        match program_id {
++            USA => Some(Self::Usa),
++            EUR => Some(Self::Eur),
++            _ => None,
++        }
++    }
++
++    /// where a USA code address is in this region's game
++    fn at(self, address: u32) -> u32 {
++        match self {
++            Self::Usa => address,
++            Self::Eur => {
++                let i = EUR_ADDRESSES.binary_search_by_key(&address, |pair| pair.0);
++                EUR_ADDRESSES[i.unwrap_or_else(|_| panic!("no European address for {address:08X}"))].1
++            }
++        }
++    }
++}
++
++/// ARM b / bl at `from` to `to`, with its condition and link bits in `op`
++fn branch_op(op: u32, from: u32, to: u32) -> u32 {
++    op | (((to as i64 - from as i64 - 8) / 4) as u32 & 0x00FF_FFFF)
++}
 +
 +/// The rates the setting offers, 60 being the patched game's own and 30 the unpatched one's
 +pub const RATES: [u32; 4] = [30, 60, 90, 120];
@@ -532,13 +570,28 @@ index 0000000..aa45254
 +    (0x003C_2594, 0xEE20_0A08),
 +];
 +
-+fn mode_lines(hz: u32) -> Vec<String> {
-+    let mut lines = vec![format!("5{:07X} {:08X}", GUARD.0, GUARD.1)];
-+    if hz == 30 {
-+        lines.extend(ORIGINAL.iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
-+    } else {
-+        lines.extend(BASE_60.iter().map(|line| (*line).to_owned()));
++/// An ORIGINAL or BASE_60 word in this region: code moves, and the two branches to and from the hook at 0x691F00
++/// (past .text, so it stays) are encoded again
++fn mode_word(region: Region, address: u32, value: u32) -> (u32, u32) {
++    match address {
++        0x0069_1F10 => (address, branch_op(0xEA00_0000, address, region.at(0x001B_7DC8))),
++        0x0069_1F00..=0x0069_1F0F => (address, value),
++        0x001B_7DC4 => (region.at(address), branch_op(0xEA00_0000, region.at(address), 0x0069_1F00)),
++        _ => (region.at(address), value),
 +    }
++}
++
++fn mode_lines(hz: u32, region: Region) -> Vec<String> {
++    let mut lines = vec![format!("5{:07X} {:08X}", region.at(GUARD.0), GUARD.1)];
++    let parsed = BASE_60.iter().map(|line| {
++        let (address, value) = line.split_once(' ').unwrap();
++        (u32::from_str_radix(address, 16).unwrap(), u32::from_str_radix(value, 16).unwrap())
++    });
++    let words: Vec<(u32, u32)> = if hz == 30 { ORIGINAL.to_vec() } else { parsed.collect() };
++    lines.extend(words.into_iter().map(|(address, value)| {
++        let (address, value) = mode_word(region, address, value);
++        format!("{address:08X} {value:08X}")
++    }));
 +    lines.push("D2000000 00000000".to_owned());
 +    lines
 +}
@@ -649,7 +702,7 @@ index 0000000..aa45254
 +}
 +
 +/// The words the cheat writes at hz: the stubs, then the calls to them
-+fn words(hz: u32) -> Vec<(u32, u32)> {
++fn words(hz: u32, region: Region) -> Vec<(u32, u32)> {
 +    let step = (60.0 / hz as f32).to_bits();
 +    let mut stubs = std::collections::BTreeMap::new();
 +    let mut words = Vec::new();
@@ -667,20 +720,21 @@ index 0000000..aa45254
 +        });
 +        // the call runs when the instruction it replaces did: its condition, except a `ne` site's, whose stub picks
 +        let condition = if kind == IfEq { original & 0xF000_0000 } else { 0xE000_0000 };
-+        let offset = (at as i64 - address as i64 - 8) / 4;
-+        calls.push((address, condition | 0x0B00_0000 | (offset as u32 & 0x00FF_FFFF)));
++        let address = region.at(address);
++        calls.push((address, branch_op(condition | 0x0B00_0000, address, at)));
 +    }
 +    // vldr s17, SCALE; vmul.f32 s0, s16, s17
 +    let scaled = [vldr_back(0xE, 17, next + 8 - SCALE), 0xEE28_0A28, BX_LR];
-+    calls.push((OBJECTS.0, 0xEB00_0000 | (((next as i64 - OBJECTS.0 as i64 - 8) / 4) as u32 & 0x00FF_FFFF)));
++    let objects = region.at(OBJECTS.0);
++    calls.push((objects, branch_op(0xEB00_0000, objects, next)));
 +    for word in scaled {
 +        words.push((next, word));
 +        next += 4;
 +    }
 +    // push {r4, lr}; mov r4, r0; vldr s0, [pc]; b BALL_REST; 1.0
-+    let back = ((BALL_REST as i64 - (next + 12) as i64 - 8) / 4) as u32 & 0x00FF_FFFF;
-+    calls.push((BALL.0, next));
-+    for word in [0xE92D_4010, 0xE1A0_4000, vldr(0xE, 0, 0), 0xEA00_0000 | back, 1.0f32.to_bits()] {
++    let back = branch_op(0xEA00_0000, next + 12, region.at(BALL_REST));
++    calls.push((region.at(BALL.0), next));
++    for word in [0xE92D_4010, 0xE1A0_4000, vldr(0xE, 0, 0), back, 1.0f32.to_bits()] {
 +        words.push((next, word));
 +        next += 4;
 +    }
@@ -695,7 +749,8 @@ index 0000000..aa45254
 +        (2, &[0x2A202C, 0x2A2074][..]),
 +    ] {
 +        for &address in sites {
-+            calls.push((address, 0xEB00_0000 | ((next - address - 8) >> 2)));
++            let address = region.at(address);
++            calls.push((address, branch_op(0xEB00_0000, address, next)));
 +        }
 +        for word in [vldr(14, d, 0), BX_LR, 1.0f32.to_bits()] {
 +            words.push((next, word));
@@ -706,7 +761,8 @@ index 0000000..aa45254
 +    // lasts one display frame, so also accept the immediately preceding
 +    // frame here. All three callers only test the result for nonzero.
 +    for address in [0x29B294, 0x29B634, 0x29BCA8] {
-+        calls.push((address, 0xEB00_0000 | ((next - address - 8) >> 2)));
++        let address = region.at(address);
++        calls.push((address, branch_op(0xEB00_0000, address, next)));
 +    }
 +    // ldr r1, =PAD; ldr r1,[r1,#8]; ldr r0, previous_y;
 +    // orr r1,r1,r0; and r0,r1,#0x800; bx lr
@@ -718,27 +774,28 @@ index 0000000..aa45254
 +        next += 4;
 +    }
 +    assert!(next <= CAVE_END);
-+    calls.push(INPUT_GATE);
++    calls.push((region.at(INPUT_GATE.0), INPUT_GATE.1));
 +    words.extend(calls);
 +    words
 +}
 +
 +/// The cheat's lines for hz, run only on the build they're for
-+fn lines(hz: u32) -> Vec<String> {
-+    let mut lines = vec![format!("5{:07X} {:08X}", GUARD.0, GUARD.1)];
-+    lines.extend(words(hz).iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
++fn lines(hz: u32, region: Region) -> Vec<String> {
++    let mut lines = vec![format!("5{:07X} {:08X}", region.at(GUARD.0), GUARD.1)];
++    lines.extend(words(hz, region).iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
 +    lines.push("D2000000 00000000".to_owned());
 +    lines
 +}
 +
 +/// The camera fix's lines, run at every rate: cmp r4, #1; moveq r4, #2; the game's vmov; bx lr
-+fn camera_lines() -> Vec<String> {
-+    let call = 0xEB00_0000 | (((CAMERA_STUB as i64 - CAMERA.0 as i64 - 8) / 4) as u32 & 0x00FF_FFFF);
-+    let mut lines = vec![format!("5{:07X} {:08X}", GUARD.0, GUARD.1)];
++fn camera_lines(region: Region) -> Vec<String> {
++    let camera = region.at(CAMERA.0);
++    let call = branch_op(0xEB00_0000, camera, CAMERA_STUB);
++    let mut lines = vec![format!("5{:07X} {:08X}", region.at(GUARD.0), GUARD.1)];
 +    for (word, value) in [0xE354_0001, 0x03A0_4002, CAMERA.1, BX_LR].into_iter().enumerate() {
 +        lines.push(format!("{:08X} {value:08X}", CAMERA_STUB + 4 * word as u32));
 +    }
-+    lines.push(format!("{:08X} {call:08X}", CAMERA.0));
++    lines.push(format!("{camera:08X} {call:08X}"));
 +    lines.push("D2000000 00000000".to_owned());
 +    lines
 +}
@@ -760,7 +817,7 @@ index 0000000..aa45254
 +const IN_EVENT: [u32; 4] = [0xE590_12F4, 0xE351_0000, 0x1591_1010, 0x1351_0000];
 +
 +/// The giant battle's lines at hz: the stubs, then, only on the module they're for, the branches to them
-+fn giant_lines(hz: u32) -> Vec<String> {
++fn giant_lines(hz: u32, region: Region) -> Vec<String> {
 +    let mut words = Vec::new();
 +    let mut next = GIANT_STUBS;
 +    let mut add = |stub: &[u32]| {
@@ -792,14 +849,15 @@ index 0000000..aa45254
 +    }
 +    let branch = |from: u32, to: u32| 0xEA00_0000 | (((to as i64 - from as i64 - 8) / 4) as u32 & 0x00FF_FFFF);
 +    let guard = |(address, value): (u32, u32)| format!("5{address:07X} {value:08X}");
-+    let mut lines = vec![guard(GUARD)];
++    let mut lines = vec![guard((region.at(GUARD.0), GUARD.1))];
 +    lines.extend(words.iter().map(|&(address, value)| format!("{address:08X} {value:08X}")));
 +    lines.push("D2000000 00000000".to_owned());
 +    // the module's two literals tell it from anything else loaded there
-+    let module = [guard(SIXTY), guard((GIANT_STEP.0 + 8, GIANT_STEP.1)), guard((GIANT_DELTA.0 + 8, GIANT_DELTA.1))];
++    let sixty = region.at(SIXTY.0);
++    let module = [guard((sixty, branch_op(0xEA00_0000, sixty, 0x0069_1F00))), guard((GIANT_STEP.0 + 8, GIANT_STEP.1)), guard((GIANT_DELTA.0 + 8, GIANT_DELTA.1))];
 +    // Require CraftBattle's two original literals even when returning to 30.
 +    // Redirect the cursor and low-energy flash only, not the gauge value.
-+    for from in [0x0018_B0CC, 0x0082_D29C] {
++    for from in [region.at(0x0018_B0CC), 0x0082_D29C] {
 +        let op = if hz == 30 { 0xE280_0001 } else { branch(from, UI_ADD) | 0x0100_0000 };
 +        lines.extend(module[1..].iter().cloned());
 +        lines.push(format!("{from:08X} {op:08X}"));
@@ -819,7 +877,7 @@ index 0000000..aa45254
 +}
 +
 +pub fn supports(program_id: u64) -> bool {
-+    TITLES.contains(&program_id)
++    Region::of(program_id).is_some()
 +}
 +
 +static CURRENT: AtomicU32 = AtomicU32::new(60);
@@ -863,10 +921,11 @@ index 0000000..aa45254
 +    /// local: runs a game w/ code for it at hz, 60 (or anything else) being the patched game's own
 +    pub fn set_frame_rate(&mut self, hz: u32) {
 +        let program_id = self.title.as_ref().map(|title| title.program_id());
-+        let supported = program_id.is_some_and(supports);
++        let region = program_id.and_then(Region::of);
++        let supported = region.is_some();
 +        let hz = if supported && RATES.contains(&hz) { hz } else { 60 };
-+        if supported && !self.cheats.iter().any(|cheat| cheat.builtin && cheat.name == CAMERA_NAME) {
-+            let mut fix = Cheat::new(CAMERA_NAME, camera_lines(), Vec::new());
++        if let Some(region) = region.filter(|_| !self.cheats.iter().any(|cheat| cheat.builtin && cheat.name == CAMERA_NAME)) {
++            let mut fix = Cheat::new(CAMERA_NAME, camera_lines(region), Vec::new());
 +            fix.builtin = true;
 +            fix.enabled = true;
 +            self.cheats.push(fix);
@@ -880,8 +939,8 @@ index 0000000..aa45254
 +        }
 +        crate::set_refresh_hz(hz);
 +        log::info!("frame rate {hz}");
-+        if supported {
-+            let mut base = Cheat::new(ORIGINAL_NAME, mode_lines(hz), Vec::new());
++        if let Some(region) = region {
++            let mut base = Cheat::new(ORIGINAL_NAME, mode_lines(hz, region), Vec::new());
 +            base.builtin = true;
 +            base.enabled = true;
 +            if let Some(i) = mode {
@@ -894,21 +953,21 @@ index 0000000..aa45254
 +                // the same words in the same places, so what it overwrote and whether it's on stay
 +                Some(index) => {
 +                    let old = &self.cheats[index];
-+                    let mut cheat = Cheat::new(GIANT_NAME, giant_lines(hz), Vec::new());
++                    let mut cheat = Cheat::new(GIANT_NAME, giant_lines(hz, region), Vec::new());
 +                    cheat.builtin = true;
 +                    cheat.enabled = old.enabled;
 +                    cheat.overwrote = old.overwrote.clone();
 +                    self.cheats[index] = cheat;
 +                }
 +                None => {
-+                    let mut cheat = Cheat::new(GIANT_NAME, giant_lines(hz), Vec::new());
++                    let mut cheat = Cheat::new(GIANT_NAME, giant_lines(hz, region), Vec::new());
 +                    cheat.builtin = true;
 +                    cheat.enabled = true;
 +                    self.cheats.push(cheat);
 +                }
 +            }
 +        }
-+        if hz <= 60 {
++        let Some(region) = region.filter(|_| hz > 60) else {
 +            match index {
 +                // puts back the game's words
 +                Some(index) => self.cheats[index].enabled = false,
@@ -921,8 +980,8 @@ index 0000000..aa45254
 +                None => {}
 +            }
 +            return;
-+        }
-+        let mut cheat = Cheat::new(NAME, lines(hz), Vec::new());
++        };
++        let mut cheat = Cheat::new(NAME, lines(hz, region), Vec::new());
 +        cheat.builtin = true;
 +        cheat.enabled = true;
 +        match index {
@@ -941,6 +1000,13 @@ index 0000000..aa45254
 +    use super::*;
 +
 +    #[test]
++    fn the_usa_words_are_unchanged_by_the_region_tables() {
++        assert_eq!(mode_lines(60, Region::Usa)[1..10], BASE_60.map(str::to_owned));
++        assert!(EUR_ADDRESSES.windows(2).all(|pair| pair[0].0 < pair[1].0));
++        assert_eq!(Region::of(EUR).unwrap().at(0x0061_C4B4), 0x0061_C600);
++    }
++
++    #[test]
 +    fn a_ticked_step_averages_60_over_hz() {
 +        for hz in [75, 90, 120] {
 +            let mut phase = 0;
@@ -951,20 +1017,24 @@ index 0000000..aa45254
 +    #[test]
 +    fn the_giant_battle_is_code() {
 +        for hz in RATES {
-+            assert!(giant_lines(hz).iter().all(|line| crate::cheats::is_code(line)), "{hz} Hz");
++            for region in [Region::Usa, Region::Eur] {
++                assert!(giant_lines(hz, region).iter().all(|line| crate::cheats::is_code(line)), "{hz} Hz");
++            }
 +        }
 +    }
 +
 +    #[test]
 +    fn the_camera_fix_is_code() {
-+        assert!(camera_lines().iter().all(|line| crate::cheats::is_code(line)));
-+        assert!(camera_lines().contains(&"003E3740 EB0AB9E6".to_owned()));
++        assert!(camera_lines(Region::Usa).iter().all(|line| crate::cheats::is_code(line)));
++        assert!(camera_lines(Region::Usa).contains(&"003E3740 EB0AB9E6".to_owned()));
++        assert!(camera_lines(Region::Eur).iter().all(|line| crate::cheats::is_code(line)));
 +    }
 +
 +    #[test]
 +    fn the_cheat_is_code_and_fits() {
 +        for hz in RATES {
-+            let mode = mode_lines(hz);
++            let mode = mode_lines(hz, Region::Usa);
++            assert!(mode_lines(hz, Region::Eur).iter().all(|line| crate::cheats::is_code(line)));
 +            assert!(mode.iter().all(|line| crate::cheats::is_code(line)));
 +            let mut old = Cheat::new("renamed", mode[1..mode.len()-1].to_vec(), Vec::new());
 +            assert_eq!(legacy_fps(&old), hz != 30);
@@ -972,16 +1042,291 @@ index 0000000..aa45254
 +            assert!(!legacy_fps(&old));
 +        }
 +        for hz in [90, 120] {
-+            assert!(lines(hz).iter().all(|line| crate::cheats::is_code(line)), "{hz} Hz");
++            assert!(lines(hz, Region::Usa).iter().all(|line| crate::cheats::is_code(line)), "{hz} Hz");
 +            let mut seen = std::collections::BTreeSet::new();
-+            assert!(words(hz).iter().all(|&(address, _)| seen.insert(address)));
++            assert!(words(hz, Region::Usa).iter().all(|&(address, _)| seen.insert(address)));
++            let mut seen = std::collections::BTreeSet::new();
++            assert!(words(hz, Region::Eur).iter().all(|&(address, _)| seen.insert(address)));
 +        }
 +        if let Ok(path) = std::env::var("PAPERJAM_DUMP") {
-+            let text: String = words(75).iter().map(|(a, v)| format!("{a:08X} {v:08X}\n")).collect();
++            let text: String = words(75, Region::Usa).iter().map(|(a, v)| format!("{a:08X} {v:08X}\n")).collect();
 +            std::fs::write(path, text).unwrap();
 +        }
 +    }
 +}
+diff --git a/crates/zakuro-core/src/paperjam_eur.rs b/crates/zakuro-core/src/paperjam_eur.rs
+new file mode 100644
+index 0000000..88a54f9
+--- /dev/null
++++ b/crates/zakuro-core/src/paperjam_eur.rs
+@@ -0,0 +1,267 @@
++[
++    (0x0016D6F8, 0x0016D7D8),
++    (0x0016F6A0, 0x0016F780),
++    (0x00170140, 0x00170220),
++    (0x00170160, 0x00170240),
++    (0x00170284, 0x00170364),
++    (0x00185830, 0x001858C4),
++    (0x00185858, 0x001858EC),
++    (0x0018B0CC, 0x0018B150),
++    (0x001ACF14, 0x001ACF78),
++    (0x001ACF4C, 0x001ACFB0),
++    (0x001B7DC4, 0x001B7E58),
++    (0x001B7DC8, 0x001B7E5C),
++    (0x00229220, 0x00229268),
++    (0x0023518C, 0x002351D4),
++    (0x0024E8CC, 0x0024E914),
++    (0x00263E44, 0x00263E8C),
++    (0x00264404, 0x0026444C),
++    (0x0026FD9C, 0x0026FDE4),
++    (0x00272A88, 0x00272AD0),
++    (0x00277AFC, 0x00277B44),
++    (0x002793AC, 0x002793F4),
++    (0x0027AD4C, 0x0027AD94),
++    (0x00281D30, 0x00281D78),
++    (0x002820A4, 0x002820EC),
++    (0x00288334, 0x0028837C),
++    (0x0028A6E0, 0x0028A728),
++    (0x00290A4C, 0x00290A94),
++    (0x00290FB4, 0x00290FFC),
++    (0x0029127C, 0x002912C4),
++    (0x00292778, 0x002927C0),
++    (0x002927D8, 0x00292820),
++    (0x0029AE30, 0x0029AE78),
++    (0x0029B05C, 0x0029B0A4),
++    (0x0029B194, 0x0029B1DC),
++    (0x0029B294, 0x0029B2DC),
++    (0x0029B4F8, 0x0029B540),
++    (0x0029B634, 0x0029B67C),
++    (0x0029B970, 0x0029B9B8),
++    (0x0029BAD0, 0x0029BB18),
++    (0x0029BB88, 0x0029BBD0),
++    (0x0029BCA8, 0x0029BCF0),
++    (0x0029CD50, 0x0029CD98),
++    (0x0029CE24, 0x0029CE6C),
++    (0x0029FE5C, 0x0029FEA4),
++    (0x002A05F8, 0x002A0640),
++    (0x002A0964, 0x002A09AC),
++    (0x002A1308, 0x002A1350),
++    (0x002A16FC, 0x002A1744),
++    (0x002A202C, 0x002A2074),
++    (0x002A2074, 0x002A20BC),
++    (0x002A2150, 0x002A2198),
++    (0x002A57E8, 0x002A5830),
++    (0x002A6D90, 0x002A6DD8),
++    (0x002A765C, 0x002A76A4),
++    (0x002A8978, 0x002A89C0),
++    (0x002A98B0, 0x002A98F8),
++    (0x002BD64C, 0x002BD6B8),
++    (0x002BD72C, 0x002BD798),
++    (0x002BF9F8, 0x002BFA8C),
++    (0x002BFA10, 0x002BFAA4),
++    (0x002BFA14, 0x002BFAA8),
++    (0x002C144C, 0x002C14E0),
++    (0x002C160C, 0x002C16A0),
++    (0x002C2758, 0x002C27EC),
++    (0x002C60FC, 0x002C6190),
++    (0x002C6BE4, 0x002C6C78),
++    (0x002C9DCC, 0x002C9E60),
++    (0x002D57DC, 0x002D5878),
++    (0x002D58EC, 0x002D5988),
++    (0x002D6430, 0x002D64CC),
++    (0x002D6ADC, 0x002D6B78),
++    (0x002D7B44, 0x002D7BE0),
++    (0x002D878C, 0x002D8828),
++    (0x002D91F4, 0x002D9290),
++    (0x002DC444, 0x002DC4E0),
++    (0x002DC614, 0x002DC6B0),
++    (0x002DCB3C, 0x002DCBD8),
++    (0x002EBC20, 0x002EBCBC),
++    (0x002F6EB8, 0x002F6FC4),
++    (0x002F79D4, 0x002F7AE0),
++    (0x002F7A0C, 0x002F7B18),
++    (0x002F8F68, 0x002F9074),
++    (0x002F93AC, 0x002F94B8),
++    (0x002F96AC, 0x002F97B8),
++    (0x002FFF84, 0x00300090),
++    (0x00317874, 0x00317988),
++    (0x0031788C, 0x003179A0),
++    (0x00318DF8, 0x00318F0C),
++    (0x00318EC8, 0x00318FDC),
++    (0x00318F08, 0x0031901C),
++    (0x00318F50, 0x00319064),
++    (0x00326D6C, 0x00326E80),
++    (0x0032D6C8, 0x0032D7C0),
++    (0x00338FC8, 0x003390B4),
++    (0x0034D05C, 0x0034D138),
++    (0x0036FB24, 0x0036FC40),
++    (0x003C2538, 0x003C27DC),
++    (0x003C257C, 0x003C2820),
++    (0x003C2588, 0x003C282C),
++    (0x003C2594, 0x003C2838),
++    (0x003E3740, 0x003E3A18),
++    (0x00421AA8, 0x00421DBC),
++    (0x004289C0, 0x00428CD4),
++    (0x004331C0, 0x004334D4),
++    (0x00439D7C, 0x0043A090),
++    (0x0043DA1C, 0x0043DD30),
++    (0x0043EAC8, 0x0043EDDC),
++    (0x004435E4, 0x004438F8),
++    (0x004437FC, 0x00443B10),
++    (0x00444284, 0x00444598),
++    (0x00444AD0, 0x00444DE4),
++    (0x00445C2C, 0x00445F40),
++    (0x00446D40, 0x00447054),
++    (0x004477D8, 0x00447AEC),
++    (0x0044B48C, 0x0044B7A0),
++    (0x0044C71C, 0x0044CA30),
++    (0x0044C760, 0x0044CA74),
++    (0x0044DDC8, 0x0044E0DC),
++    (0x0044E208, 0x0044E51C),
++    (0x0044E560, 0x0044E874),
++    (0x0045017C, 0x00450490),
++    (0x0045024C, 0x00450560),
++    (0x0045028C, 0x004505A0),
++    (0x004502DC, 0x004505F0),
++    (0x004EBD68, 0x004EC07C),
++    (0x0051ADF4, 0x0051B108),
++    (0x0051ECF8, 0x0051F00C),
++    (0x0051F3A8, 0x0051F6BC),
++    (0x0051F7B8, 0x0051FACC),
++    (0x0051FA68, 0x0051FD7C),
++    (0x005578DC, 0x00557AF0),
++    (0x005578FC, 0x00557B10),
++    (0x0055E95C, 0x0055EB74),
++    (0x005615C4, 0x005617DC),
++    (0x00561854, 0x00561A6C),
++    (0x005618BC, 0x00561AD4),
++    (0x005619B4, 0x00561BCC),
++    (0x00561A84, 0x00561C9C),
++    (0x00564544, 0x0056475C),
++    (0x00564694, 0x005648AC),
++    (0x0056474C, 0x00564964),
++    (0x00564938, 0x00564B50),
++    (0x00564A24, 0x00564C3C),
++    (0x00564B48, 0x00564D60),
++    (0x00564CF4, 0x00564F0C),
++    (0x00564EE4, 0x005650FC),
++    (0x00565380, 0x00565598),
++    (0x00565C18, 0x00565E30),
++    (0x0056624C, 0x00566464),
++    (0x005663B4, 0x005665CC),
++    (0x0056641C, 0x00566634),
++    (0x005664E8, 0x00566700),
++    (0x005665CC, 0x005667E4),
++    (0x005669E0, 0x00566BF8),
++    (0x005696E4, 0x005698FC),
++    (0x00569784, 0x0056999C),
++    (0x00569860, 0x00569A78),
++    (0x00569974, 0x00569B8C),
++    (0x00569B40, 0x00569D58),
++    (0x00569CA0, 0x00569EB8),
++    (0x00569FD8, 0x0056A1F0),
++    (0x0056A0D0, 0x0056A2E8),
++    (0x00590378, 0x0059058C),
++    (0x0059046C, 0x00590680),
++    (0x005905B8, 0x005907CC),
++    (0x005906AC, 0x005908C0),
++    (0x00590798, 0x005909AC),
++    (0x00590948, 0x00590B5C),
++    (0x00590B84, 0x00590D98),
++    (0x00590D88, 0x00590F9C),
++    (0x00590F8C, 0x005911A0),
++    (0x0059105C, 0x00591270),
++    (0x005AAA54, 0x005AAC68),
++    (0x005ABAF8, 0x005ABD0C),
++    (0x005ABDE0, 0x005ABFF4),
++    (0x005ABFD4, 0x005AC1E8),
++    (0x005AC19C, 0x005AC3B0),
++    (0x005AC35C, 0x005AC570),
++    (0x005AC4F8, 0x005AC70C),
++    (0x005AC6BC, 0x005AC8D0),
++    (0x005AC884, 0x005ACA98),
++    (0x005ACA44, 0x005ACC58),
++    (0x005ACC08, 0x005ACE1C),
++    (0x005ACE14, 0x005AD028),
++    (0x005ACFD4, 0x005AD1E8),
++    (0x005AD194, 0x005AD3A8),
++    (0x005AD338, 0x005AD54C),
++    (0x005AD3B8, 0x005AD5CC),
++    (0x005AD59C, 0x005AD7B0),
++    (0x005AD61C, 0x005AD830),
++    (0x005AD7FC, 0x005ADA10),
++    (0x005AD9A0, 0x005ADBB4),
++    (0x005ADB28, 0x005ADD3C),
++    (0x005ADD00, 0x005ADF14),
++    (0x005ADDAC, 0x005ADFC0),
++    (0x005ADF9C, 0x005AE1B0),
++    (0x005AE1BC, 0x005AE3D0),
++    (0x005AE364, 0x005AE578),
++    (0x005AE514, 0x005AE728),
++    (0x005AE89C, 0x005AEAB0),
++    (0x005AEA34, 0x005AEC48),
++    (0x005AEBF4, 0x005AEE08),
++    (0x005AEE8C, 0x005AF0A0),
++    (0x005AF180, 0x005AF394),
++    (0x005AF540, 0x005AF754),
++    (0x005AF640, 0x005AF854),
++    (0x005B9988, 0x005B9AD4),
++    (0x005B9B24, 0x005B9C70),
++    (0x005B9B5C, 0x005B9CA8),
++    (0x005BA2D0, 0x005BA41C),
++    (0x005BAC50, 0x005BAD9C),
++    (0x005BB0F0, 0x005BB23C),
++    (0x005BE67C, 0x005BE7C8),
++    (0x005BE7C4, 0x005BE910),
++    (0x005BE924, 0x005BEA70),
++    (0x005BEAE0, 0x005BEC2C),
++    (0x005BEBF8, 0x005BED44),
++    (0x005BEE6C, 0x005BEFB8),
++    (0x005BEFB4, 0x005BF100),
++    (0x005BF120, 0x005BF26C),
++    (0x005BF234, 0x005BF380),
++    (0x005BF570, 0x005BF6BC),
++    (0x005BF688, 0x005BF7D4),
++    (0x005BF7C0, 0x005BF90C),
++    (0x005BF8F8, 0x005BFA44),
++    (0x005BFA0C, 0x005BFB58),
++    (0x005BFB38, 0x005BFC84),
++    (0x005BFC78, 0x005BFDC4),
++    (0x005BFDB8, 0x005BFF04),
++    (0x005BFEE8, 0x005C0034),
++    (0x005BFFA8, 0x005C00F4),
++    (0x005C00BC, 0x005C0208),
++    (0x005C0408, 0x005C0554),
++    (0x005C051C, 0x005C0668),
++    (0x005C0774, 0x005C08C0),
++    (0x005C08CC, 0x005C0A18),
++    (0x005C09C4, 0x005C0B10),
++    (0x005C0B90, 0x005C0CDC),
++    (0x005C0CC4, 0x005C0E10),
++    (0x005C0DF8, 0x005C0F44),
++    (0x005C0EA4, 0x005C0FF0),
++    (0x005C0FDC, 0x005C1128),
++    (0x005C1100, 0x005C124C),
++    (0x005C1210, 0x005C135C),
++    (0x005C1414, 0x005C1560),
++    (0x005C1560, 0x005C16AC),
++    (0x005C17C0, 0x005C190C),
++    (0x005CFAF8, 0x005CFC44),
++    (0x005D0EA0, 0x005D0FEC),
++    (0x005D0ED0, 0x005D101C),
++    (0x005D10C8, 0x005D1214),
++    (0x005E85A0, 0x005E86EC),
++    (0x00606DE8, 0x00606F34),
++    (0x00606ED0, 0x0060701C),
++    (0x0060A1AC, 0x0060A2F8),
++    (0x0060A59C, 0x0060A6E8),
++    (0x0060F6A0, 0x0060F7EC),
++    (0x0060F6CC, 0x0060F818),
++    (0x0060F744, 0x0060F890),
++    (0x006143B0, 0x006144FC),
++    (0x006195CC, 0x00619718),
++    (0x00619C44, 0x00619D90),
++    (0x0061C4B4, 0x0061C600),
++    (0x0063625C, 0x006363C4),
++    (0x00709860, 0x007098E0),
++]
 diff --git a/crates/zakuro-core/src/paperjam_sites.rs b/crates/zakuro-core/src/paperjam_sites.rs
 new file mode 100644
 index 0000000..e6e4c5c

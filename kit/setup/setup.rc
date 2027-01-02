@@ -8,11 +8,11 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Mario & Luigi: Paper Jam Setup (Zakuro + 3dsrecomp kit)"
+      VALUE "FileDescription", "Mario & Luigi: Paper Jam Recomp"
       VALUE "FileVersion", "1.0"
       VALUE "ProductName", "Mario & Luigi: Paper Jam - native PC kit"
       VALUE "ProductVersion", "1.0"
-      VALUE "OriginalFilename", "MarioLuigiPaperJam-Setup.exe"
+      VALUE "OriginalFilename", "MarioLuigiPaperJam.exe"
     END
   END
   BLOCK "VarFileInfo"
